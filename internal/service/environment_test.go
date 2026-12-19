@@ -52,6 +52,40 @@ func TestEnvironmentService_CreateEnvironment_RollsBackStoreOnCreateContainerFai
 	}
 }
 
+func TestEnvironmentService_FailedRemovalSchedulesRetry(t *testing.T) {
+	for _, operation := range []string{"destroy", "startup rollback"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			mem := store.NewMemoryStore(time.Hour, time.Hour)
+			mock := &engine.MockEngine{
+				StopContainerFn: func(context.Context, string) error { return errors.New("docker unavailable") },
+			}
+			if operation == "startup rollback" {
+				mock.StartContainerFn = func(context.Context, string) error { return errors.New("start failed") }
+			}
+			svc := NewEnvironmentService(mem, mock, testLogger(), testConfig())
+			env, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine"})
+			if operation == "destroy" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.DestroyEnvironment(ctx, env.ID, "user"); !errors.Is(err, ErrDeleteEnvironment) {
+					t.Fatalf("expected delete failure, got %v", err)
+				}
+			} else if !errors.Is(err, ErrStartContainer) {
+				t.Fatalf("expected start failure, got %v", err)
+			}
+			pending, err := mem.ListExpired(ctx)
+			if err != nil || len(pending) != 1 {
+				t.Fatalf("expected one pending retry, got %v, %v", pending, err)
+			}
+			if pending[0].Status != domain.StatusStopping || pending[0].ContainerID != "mock-container-id" {
+				t.Fatalf("unexpected pending environment: %+v", pending[0])
+			}
+		})
+	}
+}
+
 func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)

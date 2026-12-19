@@ -1,10 +1,40 @@
 package engine
 
 import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/docker/docker/client"
 
 	"haas/internal/domain"
 )
+
+func TestStopContainerRemovalErrors(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					http.Error(w, http.StatusText(status), status)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			cli, err := client.NewClientWithOpts(client.WithHost("tcp://"+server.Listener.Addr().String()), client.WithVersion("1.47"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cli.Close()
+			eng := DockerEngine{client: cli, logger: slog.Default()}
+			err = eng.StopContainer(t.Context(), "container-test")
+			if (err != nil) != (status != http.StatusNotFound) {
+				t.Fatalf("remove returned HTTP %d, got error %v", status, err)
+			}
+		})
+	}
+}
 
 func TestContainerConfig_DefaultsToWorkspace(t *testing.T) {
 	env := &domain.Environment{

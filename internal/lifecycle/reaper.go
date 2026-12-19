@@ -68,6 +68,7 @@ func (r *Reaper) reap() {
 		return
 	}
 
+	reaped := 0
 	for _, env := range expired {
 		r.logger.Info("reaping expired environment",
 			"env_id", env.ID,
@@ -77,18 +78,19 @@ func (r *Reaper) reap() {
 
 		if env.ContainerID != "" {
 			if err := r.engine.StopContainer(ctx, env.ContainerID); err != nil {
-				// Container may already be gone (OOM-killed, manual removal, etc.).
-				// Log and proceed so the store record is always cleaned up.
-				r.logger.Warn("failed to stop container during reap (proceeding with store delete)", "error", err, "env_id", env.ID)
+				r.logger.Warn("container removal failed; will retry next cycle", "error", err, "env_id", env.ID)
+				continue
 			}
 		}
 
 		if err := r.store.Delete(ctx, env.ID, ""); err != nil { // "" = admin bypass, cleans all tenants
 			r.logger.Error("failed to delete environment during reap", "error", err, "env_id", env.ID)
+			continue
 		}
+		reaped++
 	}
 
 	if len(expired) > 0 {
-		r.logger.Info("reaper cycle complete", "reaped", len(expired))
+		r.logger.Info("reaper cycle complete", "reaped", reaped)
 	}
 }

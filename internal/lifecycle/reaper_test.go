@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"testing"
@@ -11,6 +12,35 @@ import (
 	"haas/internal/engine"
 	"haas/internal/store"
 )
+
+func TestReaper_RetriesFailedRemoval(t *testing.T) {
+	ctx := t.Context()
+	s := store.NewMemoryStore(time.Hour, time.Hour)
+	env := &domain.Environment{ID: "expired", UserID: "user", ContainerID: "container", Status: domain.StatusRunning}
+	if err := s.Create(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	e := &engine.MockEngine{StopContainerFn: func(_ context.Context, id string) error {
+		attempts++
+		if id != env.ContainerID {
+			t.Fatalf("unexpected container %q", id)
+		}
+		if attempts == 1 {
+			return errors.New("docker unavailable")
+		}
+		return nil
+	}}
+	r := NewReaper(s, e, slog.Default(), time.Hour, time.Hour)
+	r.reap()
+	if _, err := s.Get(ctx, env.ID, env.UserID); err != nil {
+		t.Fatalf("lost record after failed removal: %v", err)
+	}
+	r.reap()
+	if _, err := s.Get(ctx, env.ID, env.UserID); err != store.ErrNotFound || attempts != 2 {
+		t.Fatalf("expected successful retry, got %d attempts, lookup error %v", attempts, err)
+	}
+}
 
 func TestReaper_ReapsExpiredEnvironments(t *testing.T) {
 	s := store.NewMemoryStore(1*time.Millisecond, 1*time.Millisecond)

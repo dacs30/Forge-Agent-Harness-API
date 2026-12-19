@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
@@ -125,6 +126,9 @@ func (e *DockerEngine) StopContainer(ctx context.Context, containerID string) er
 		Force:         true,
 		RemoveVolumes: true,
 	}); err != nil {
+		if errdefs.IsNotFound(err) {
+			return nil
+		}
 		return fmt.Errorf("container remove: %w", err)
 	}
 
