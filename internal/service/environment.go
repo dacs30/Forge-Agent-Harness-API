@@ -149,9 +149,10 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 
 	env.ContainerID = containerID
 	if err := s.engine.StartContainer(ctx, containerID); err != nil {
-		s.engine.StopContainer(ctx, containerID) //nolint:errcheck // best-effort rollback
-		if delErr := s.store.Delete(ctx, env.ID, userID); delErr != nil {
-			s.logger.Error("failed to delete environment after container start failure", "error", delErr, "env_id", env.ID)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if cleanupErr := s.removeEnvironment(cleanupCtx, env); cleanupErr != nil {
+			s.logger.Error("failed to roll back environment", "error", cleanupErr, "env_id", env.ID)
 		}
 		s.logger.Error("failed to start container", "error", err, "env_id", env.ID)
 		return nil, fmt.Errorf("%w: %v", ErrStartContainer, err)
@@ -201,14 +202,28 @@ func (s *EnvironmentService) DestroyEnvironment(ctx context.Context, id, userID 
 		return fmt.Errorf("%w: %v", ErrGetEnvironment, err)
 	}
 
+	return s.removeEnvironment(ctx, env)
+}
+
+func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.Environment) error {
 	if env.ContainerID != "" {
 		if err := s.engine.StopContainer(ctx, env.ContainerID); err != nil {
-			s.logger.Error("failed to stop container", "error", err, "env_id", id)
+			s.logger.Error("failed to remove container", "error", err, "env_id", env.ID)
+			// Preserve the container ID even if startup failed before the first update.
+			pending := *env
+			pending.Status = domain.StatusStopping
+			pending.ExpiresAt = time.Now()
+			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if updateErr := s.store.Update(retryCtx, &pending); updateErr != nil {
+				s.logger.Error("failed to schedule cleanup retry", "error", updateErr, "env_id", env.ID)
+			}
+			return fmt.Errorf("%w: %v", ErrDeleteEnvironment, err)
 		}
 	}
 
-	if err := s.store.Delete(ctx, id, userID); err != nil {
-		s.logger.Error("failed to delete environment record", "error", err, "env_id", id)
+	if err := s.store.Delete(ctx, env.ID, env.UserID); err != nil {
+		s.logger.Error("failed to delete environment record", "error", err, "env_id", env.ID)
 		return fmt.Errorf("%w: %v", ErrDeleteEnvironment, err)
 	}
 
