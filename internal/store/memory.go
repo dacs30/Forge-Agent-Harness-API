@@ -14,6 +14,7 @@ type MemoryStore struct {
 	envs        map[string]*domain.Environment
 	snapshots   map[string]*domain.Snapshot
 	skills      map[string]*skillRecord
+	jobs        map[string]map[string]*domain.Job // by environment, then job
 	idleTimeout time.Duration
 	maxLifetime time.Duration
 }
@@ -29,6 +30,7 @@ func NewMemoryStore(idleTimeout, maxLifetime time.Duration) *MemoryStore {
 		envs:        make(map[string]*domain.Environment),
 		snapshots:   make(map[string]*domain.Snapshot),
 		skills:      make(map[string]*skillRecord),
+		jobs:        make(map[string]map[string]*domain.Job),
 		idleTimeout: idleTimeout,
 		maxLifetime: maxLifetime,
 	}
@@ -114,6 +116,7 @@ func (s *MemoryStore) Delete(_ context.Context, id, userID string) error {
 		return ErrNotFound
 	}
 	delete(s.envs, id)
+	delete(s.jobs, id)
 	return nil
 }
 

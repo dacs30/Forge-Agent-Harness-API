@@ -66,7 +66,7 @@ graph TD
 
     subgraph MCP["MCP Server (internal/mcpserver)"]
         MCPSrv["MCP Server<br/>Streamable HTTP"]
-        Tools["Tool Handlers<br/>22 haas_* tools"]
+        Tools["Tool Handlers<br/>27 haas_* tools"]
         Resources["Resource Handlers<br/>haas://environments"]
         MCPClient["HaaS HTTP Client"]
         MCPSrv --> Tools
@@ -227,6 +227,11 @@ The MCP server starts automatically alongside the REST API on `:8091`. It expose
 | `haas_get_environment` | Get environment details |
 | `haas_destroy_environment` | Destroy an environment |
 | `haas_exec` | Run a command, returns stdout/stderr/exit code |
+| `haas_start_job` | Start a background job, returns a job ID |
+| `haas_list_jobs` | List an environment's background jobs |
+| `haas_get_job` | Get a job's state and exit code |
+| `haas_get_job_logs` | Read a job's stdout or stderr by offset |
+| `haas_cancel_job` | Cancel a job and all its processes |
 | `haas_list_files` | List files at a path |
 | `haas_read_file` | Read a file |
 | `haas_write_file` | Write a file |
@@ -386,6 +391,11 @@ bobClient := client.ForUser("bob")
 | `DELETE` | `/v1/environments/{id}` | Destroy an environment |
 | `POST` | `/v1/environments/{id}/exec` | Execute a command (NDJSON stream) |
 | `GET` | `/v1/environments/{id}/exec/ws` | Interactive terminal session (WebSocket) |
+| `POST` | `/v1/environments/{id}/jobs` | Start a background job |
+| `GET` | `/v1/environments/{id}/jobs` | List background jobs |
+| `GET` | `/v1/environments/{id}/jobs/{job_id}` | Get a job's state and exit code |
+| `GET` | `/v1/environments/{id}/jobs/{job_id}/logs?stream=&offset=&limit=` | Read a job's output |
+| `POST` | `/v1/environments/{id}/jobs/{job_id}/cancel` | Cancel a job |
 | `GET` | `/v1/environments/{id}/files?path=` | List files at path |
 | `GET` | `/v1/environments/{id}/files/content?path=` | Download a file |
 | `PUT` | `/v1/environments/{id}/files/content?path=` | Upload a file |
@@ -440,6 +450,23 @@ Response (NDJSON stream):
 {"stream":"stdout","data":"hello world\n"}
 {"stream":"exit","data":"0"}
 ```
+
+### Background Jobs
+
+For commands that outlive a request. Jobs survive disconnects and server restarts, but not their environment.
+
+```bash
+curl -X POST http://localhost:8080/v1/environments/env_a1b2c3d4/jobs \
+  -H "Authorization: Bearer your-secret-key" \
+  -H "Content-Type: application/json" \
+  -d '{"command": ["sh", "-c", "make test 2>&1"], "timeout_seconds": 1800}'
+# {"id":"job_0123456789abcdef","state":"running",...}
+
+curl -H "Authorization: Bearer your-secret-key" \
+  "http://localhost:8080/v1/environments/env_a1b2c3d4/jobs/job_0123456789abcdef/logs?offset=0"
+```
+
+See [background jobs](docs/jobs.md) for states, cancellation, log retention and limits. Build with `make build`, which embeds the job supervisor; a server built with plain `go build` cannot start jobs.
 
 ### Interactive Terminal (WebSocket)
 
@@ -645,6 +672,10 @@ installed, _ := alice.ListInstalledSkills(ctx, "env_a1b2c3d4")
 | `HAAS_MAX_FILE_UPLOAD_MB` | `100` | Max file upload size (MB) |
 | `HAAS_MAX_SKILL_MB` | `50` | Max skill archive (tar.gz) upload size (MB) |
 | `HAAS_SKILLS_DIR` | `/root/.claude/skills` | Directory inside the container where skills are installed |
+| `HAAS_JOB_MAX_CONCURRENT` | `4` | Unfinished background jobs per environment |
+| `HAAS_JOB_RETENTION` | `20` | Finished jobs kept per environment |
+| `HAAS_JOB_LOG_MAX_MB` | `4` | Retained log per stream, per job (MB) |
+| `HAAS_JOB_CANCEL_GRACE` | `10s` | Time between SIGTERM and SIGKILL when stopping a job |
 | `HAAS_ALLOWED_IMAGES` | (all allowed) | Comma-separated allowlist of permitted Docker images (e.g. `ubuntu:22.04,python:3.12`) |
 | `HAAS_DB_URL` | (in-memory) | Database URL for persistent storage. `sqlite:///path/to/haas.db` for local dev, `postgres://user:pass@host/db` for production |
 | `HAAS_MCP_LISTEN_ADDR` | `:8091` | MCP server bind address |

@@ -34,6 +34,7 @@ func NewRouter(s store.Store, e engine.Engine, logger *slog.Logger, cfg *config.
 	execService := service.NewExecService(s, e, logger)
 	execHandler := NewExecHandler(execService)
 	execWSHandler := NewExecWSHandler(s, e, logger)
+	jobsHandler := NewJobsHandler(service.NewJobService(s, e, logger, cfg))
 	fileService := service.NewFileService(s, e, logger, cfg.MaxFileUploadMB<<20)
 	filesHandler := NewFilesHandler(fileService)
 	snapshotService := service.NewSnapshotService(s, e, logger)
@@ -51,6 +52,14 @@ func NewRouter(s store.Store, e engine.Engine, logger *slog.Logger, cfg *config.
 			r.Delete("/", envHandler.Destroy)
 			r.Post("/exec", execHandler.Exec)
 			r.Get("/exec/ws", execWSHandler.ExecWS)
+
+			r.Route("/jobs", func(r chi.Router) {
+				r.Post("/", jobsHandler.Start)
+				r.Get("/", jobsHandler.List)
+				r.Get("/{jobID}", jobsHandler.Get)
+				r.Get("/{jobID}/logs", jobsHandler.Logs)
+				r.Post("/{jobID}/cancel", jobsHandler.Cancel)
+			})
 
 			r.Route("/files", func(r chi.Router) {
 				r.Get("/", filesHandler.List)

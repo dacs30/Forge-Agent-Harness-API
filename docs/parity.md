@@ -17,6 +17,11 @@ HaaS exposes its operations on four surfaces. The REST API (`internal/api/router
 | `DELETE /v1/environments/{id}` | `haas_destroy_environment` | `DestroyEnvironment` | `haas_destroy_environment` |
 | `POST /v1/environments/{id}/exec` | `haas_exec` | `Exec`, `ExecStream` | `haas_exec` |
 | `GET /v1/environments/{id}/exec/ws` | none (b) | none (b) | none (b) |
+| `POST /v1/environments/{id}/jobs` | `haas_start_job` | `StartJob` | `haas_start_job` |
+| `GET /v1/environments/{id}/jobs` | `haas_list_jobs` | `ListJobs` | `haas_list_jobs` |
+| `GET /v1/environments/{id}/jobs/{jobID}` | `haas_get_job` | `GetJob` | `haas_get_job` |
+| `GET /v1/environments/{id}/jobs/{jobID}/logs` | `haas_get_job_logs` | `GetJobLogs` | `haas_get_job_logs` |
+| `POST /v1/environments/{id}/jobs/{jobID}/cancel` | `haas_cancel_job` | `CancelJob` | `haas_cancel_job` |
 | `GET /v1/environments/{id}/files` | `haas_list_files` | `ListFiles` | `haas_list_files` |
 | `GET /v1/environments/{id}/files/content` | `haas_read_file` | `ReadFile` | `haas_read_file` |
 | `PUT /v1/environments/{id}/files/content` | `haas_write_file` | `WriteFile` | `haas_write_file` |
@@ -53,12 +58,12 @@ MCP does have these tools because its trust boundary differs: `user_id` is an ar
 | End-user scope | REST uses the `X-Haas-User-ID` header, MCP an optional `user_id` on every tool except `haas_list_tenant_*`, and Go `ForUser`. Dispatcher tools have no scope argument: the host picks the scope, not the model. |
 | Create from snapshot | REST, Go and the dispatcher accept `snapshot_id` when creating an environment. In MCP, `haas_create_environment` requires `image`; use `haas_restore_snapshot`. |
 | `env_vars` | Supported on create and restore everywhere. MCP converts non-string values to strings; the dispatcher rejects them. |
-| Exec `command` | REST and Go take an argument array. The dispatcher takes a shell string run with `sh -c`. MCP advertises a shell string and also accepts an array. |
+| Exec and job `command` | REST and Go take an argument array. The dispatcher takes a shell string run with `sh -c`. MCP advertises a shell string and also accepts an array. |
 | Exec timeout | The tools default `timeout_seconds` to 30. REST and Go apply no timeout unless one is set. |
 | Exec output | REST and `ExecStream` stream events. The tools and `Exec` return the collected output. |
 | Exec `capture_output` | Accepted by REST and Go but has no effect, so it is not offered by the tools. |
 | Skill upload | REST and Go take a `tar.gz`. The tools take a `files` map, described below. |
-| Required arguments | MCP and the skill and `haas_get_snapshot` dispatcher tools check required arguments and IDs before sending a request. Older dispatcher tools leave this to the server. |
+| Required arguments | MCP and the job, skill and `haas_get_snapshot` dispatcher tools check required arguments and IDs before sending a request. Older dispatcher tools leave this to the server. |
 
 ## Skill upload from tools
 

@@ -166,6 +166,7 @@ var userIDParam = mcp.WithString("user_id",
 )
 
 func (s *Server) registerTools() {
+	s.registerJobTools()
 	s.mcp.AddTool(
 		mcp.NewTool("haas_create_environment",
 			mcp.WithDescription("Create a new sandboxed Docker container environment. Returns an environment ID used in subsequent calls."),

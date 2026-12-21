@@ -236,6 +236,10 @@ All API routes are versioned under `/v1/`.
 | `GET` | `/v1/environments/{id}` | `Get` | Get a single environment by ID |
 | `DELETE` | `/v1/environments/{id}` | `Destroy` | Stop and destroy an environment |
 | `POST` | `/v1/environments/{id}/exec` | `Exec` | Execute a command (streamed NDJSON) |
+| `POST`, `GET` | `/v1/environments/{id}/jobs` | `Start`, `List` | Background jobs; see [docs/jobs.md](docs/jobs.md) |
+| `GET` | `/v1/environments/{id}/jobs/{jobID}` | `Get` | Job status and exit code |
+| `GET` | `/v1/environments/{id}/jobs/{jobID}/logs` | `Logs` | Job output by offset |
+| `POST` | `/v1/environments/{id}/jobs/{jobID}/cancel` | `Cancel` | Cancel a job |
 | `GET` | `/v1/environments/{id}/files` | `ListFiles` | List files at a path (query: `?path=`) |
 | `GET` | `/v1/environments/{id}/files/content` | `ReadFile` | Download file content (query: `?path=`) |
 | `PUT` | `/v1/environments/{id}/files/content` | `WriteFile` | Upload file content (query: `?path=`) |
@@ -512,6 +516,12 @@ Client                                    Server
 ```
 
 Internally, Docker's multiplexed stream (8-byte header per frame) is demuxed into `stdout`/`stderr` events and flushed to the client in real-time.
+
+---
+
+## Background Jobs
+
+`JobService` starts commands that outlive their request. A small static supervisor (`cmd/haas-job`), copied into the container and run by a detached exec, owns the process tree, the timeout and the bounded logs. The server keeps no job state in memory: it stores records and final results, and observes unfinished jobs through Docker and the supervisor's status file (`internal/jobproto`). See [docs/jobs.md](docs/jobs.md).
 
 ---
 

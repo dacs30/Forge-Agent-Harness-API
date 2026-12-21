@@ -24,6 +24,7 @@ import (
 	"haas/internal/engine"
 	"haas/internal/lifecycle"
 	"haas/internal/mcpserver"
+	"haas/internal/service"
 	"haas/internal/store"
 	"haas/internal/telemetry"
 )
@@ -84,7 +85,9 @@ func main() {
 			logger.Warn("telemetry flush failed")
 		}
 	}()
-	reaper := lifecycle.NewReaper(appStore, eng, logger, cfg.IdleTimeout, cfg.MaxLifetime).WithTelemetry(obs)
+	reaper := lifecycle.NewReaper(appStore, eng, logger, cfg.IdleTimeout, cfg.MaxLifetime).
+		WithTelemetry(obs).
+		WithJobs(service.NewJobService(appStore, engine.Traced{Engine: eng}, logger, cfg))
 	go reaper.Start()
 
 	router := api.NewRouter(appStore, eng, logger, cfg, authMgr)

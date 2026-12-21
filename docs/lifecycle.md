@@ -9,3 +9,5 @@ Before serving requests or starting the reaper, HaaS inventories all containers,
 - Inventory errors and conflicting ownership stop startup. Do not change deployment IDs with live environments. Before upgrading a legacy database, drain containers with the previous version or manually verify and retire legacy resources. HaaS will not adopt or remove containers lacking ownership labels.
 
 REST commands hold a process-local idle exemption while attached, even without output. Completion, timeout or disconnect releases it and records last use without extending `expires_at`. Closing the stream does not guarantee Docker has terminated the command. Concurrent commands are counted independently. The reaper still enforces maximum lifetime on its normal sweep, and no exemption survives restart.
+
+[Background jobs](jobs.md) are different: an unfinished job keeps its environment from being reaped as idle, including after a restart, until the maximum lifetime.
