@@ -30,6 +30,18 @@ func testDeps() (store.Store, engine.Engine, *slog.Logger, *config.Config, *auth
 	return s, e, l, cfg, mgr
 }
 
+func TestQuotaResponse(t *testing.T) {
+	t.Setenv("HAAS_TENANT_MAX_MEMORY_MB", "400")
+	s, e, l, cfg, mgr := testDeps()
+	req := httptest.NewRequest(http.MethodPost, "/v1/environments/", bytes.NewBufferString(`{"image":"alpine","memory_mb":512}`))
+	req.Header.Set("Authorization", "Bearer "+testAPIKey)
+	w := httptest.NewRecorder()
+	NewRouter(s, e, l, cfg, mgr).ServeHTTP(w, req)
+	if w.Code != 429 || !bytes.Contains(w.Body.Bytes(), []byte("memory_mb: used=0 requested=512 limit=400")) {
+		t.Fatalf("%d: %s", w.Code, w.Body)
+	}
+}
+
 func TestCreateEnvironment(t *testing.T) {
 	s, e, l, cfg, mgr := testDeps()
 	router := NewRouter(s, e, l, cfg, mgr)

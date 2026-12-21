@@ -28,6 +28,7 @@ func NewRouter(s store.Store, e engine.Engine, logger *slog.Logger, cfg *config.
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
+	e = engine.Traced{Engine: e}
 	envService := service.NewEnvironmentService(s, e, logger, cfg)
 	envHandler := NewEnvironmentHandler(envService)
 	execService := service.NewExecService(s, e, logger)

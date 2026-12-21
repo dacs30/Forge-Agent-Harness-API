@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"haas/internal/domain"
@@ -64,25 +65,37 @@ func (s *ExecService) StartExec(execCtx, updateCtx context.Context, target *Exec
 	}
 
 	env := target.env
-	s.logger.Info("executing command",
-		"env_id", env.ID,
-		"command", req.Command,
-		"working_dir", req.WorkingDir,
-	)
 
+	release := s.store.BeginCommand(env.ID)
+	if release == nil {
+		return nil, ErrEnvironmentNotRunning
+	}
 	reader, err := s.engine.Exec(execCtx, env.ContainerID, req)
 	if err != nil {
-		s.logger.Error("exec failed", "error", err, "env_id", env.ID)
-		return nil, fmt.Errorf("%w: %v", ErrExecFailed, err)
+		release()
+		s.logger.Error("exec failed", "env_id", env.ID)
+		return nil, ErrExecFailed
 	}
 
-	env.LastUsedAt = time.Now()
-	if err := s.store.Update(updateCtx, env); err != nil {
+	if err := s.store.Touch(updateCtx, env.ID, env.UserID); err != nil {
 		s.logger.Error("failed to update environment last used time", "error", err, "env_id", env.ID)
 	}
 
+	// Docker's hijacked connection does not observe context cancellation.
+	// Close it to unblock even a completely silent Read on disconnect.
+	finish := sync.OnceValue(func() error {
+		defer release()
+		err := reader.Close()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(updateCtx), 5*time.Second)
+		defer cancel()
+		if touchErr := s.store.Touch(ctx, env.ID, env.UserID); touchErr != nil {
+			s.logger.Warn("failed to record exec completion", "error", touchErr, "env_id", env.ID)
+		}
+		return err
+	})
+	stop := context.AfterFunc(execCtx, func() { _ = finish() })
 	session := &ExecSession{
-		Reader: reader,
+		Reader: &commandStream{Reader: reader, close: func() error { stop(); return finish() }},
 		envID:  env.ID,
 	}
 	if e, ok := reader.(interface{ ExecID() string }); ok {
@@ -92,18 +105,25 @@ func (s *ExecService) StartExec(execCtx, updateCtx context.Context, target *Exec
 	return session, nil
 }
 
+type commandStream struct {
+	io.Reader
+	close func() error
+}
+
+func (s *commandStream) Close() error { return s.close() }
+
 func (s *ExecService) ExitCode(ctx context.Context, session *ExecSession) (int, bool) {
 	if !session.hasExecID {
 		return 0, false
 	}
 	exitCode, err := s.engine.ExecExitCode(ctx, session.execID)
 	if err != nil {
-		s.logger.Error("failed to get exit code", "error", err, "env_id", session.envID)
+		s.logger.Error("failed to get exit code", "env_id", session.envID)
 		return -1, true
 	}
 	return exitCode, true
 }
 
 func (s *ExecService) LogStreamError(session *ExecSession, err error) {
-	s.logger.Error("stream error", "error", err, "env_id", session.envID)
+	s.logger.Error("stream error", "env_id", session.envID)
 }

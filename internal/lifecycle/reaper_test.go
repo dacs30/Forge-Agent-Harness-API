@@ -8,10 +8,46 @@ import (
 	"testing"
 	"time"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/trace/noop"
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
+
+func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
+	ctx := t.Context()
+	s := store.NewMemoryStore(time.Minute, time.Hour)
+	env := &domain.Environment{ID: "active", UserID: "user", ContainerID: "live", Status: domain.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := s.Create(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	stops := 0
+	r := NewReaper(s, &engine.MockEngine{StopContainerFn: func(context.Context, string) error { stops++; return nil }}, slog.Default(), time.Minute, time.Hour)
+	release := s.BeginCommand(env.ID)
+	if r.reapOne(ctx, env) {
+		t.Fatal("active command reaped")
+	}
+	if err := s.Touch(ctx, env.ID, env.UserID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if r.reapOne(ctx, env) || stops != 0 {
+		t.Fatal("stale candidate reaped")
+	}
+	env.ExpiresAt = time.Now().Add(-time.Minute)
+	if err := s.Update(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	release = s.BeginCommand(env.ID)
+	defer release()
+	r.reap()
+	if stops != 1 {
+		t.Fatal("max lifetime did not remove active container")
+	}
+}
 
 func TestReaper_RetriesFailedRemoval(t *testing.T) {
 	ctx := t.Context()
@@ -32,6 +68,12 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 		return nil
 	}}
 	r := NewReaper(s, e, slog.Default(), time.Hour, time.Hour)
+	reader := sdkmetric.NewManualReader()
+	obs, err := telemetry.New(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)), noop.NewTracerProvider(), s.CountRunning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.WithTelemetry(obs)
 	r.reap()
 	if _, err := s.Get(ctx, env.ID, env.UserID); err != nil {
 		t.Fatalf("lost record after failed removal: %v", err)
@@ -40,6 +82,18 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 	if _, err := s.Get(ctx, env.ID, env.UserID); err != store.ErrNotFound || attempts != 2 {
 		t.Fatalf("expected successful retry, got %d attempts, lookup error %v", attempts, err)
 	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &data); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "haas.cleanup.failures" && m.Data.(metricdata.Sum[int64]).DataPoints[0].Value == 1 {
+				return
+			}
+		}
+	}
+	t.Fatalf("want one cleanup failure, got %v", data)
 }
 
 func TestReaper_ReapsExpiredEnvironments(t *testing.T) {

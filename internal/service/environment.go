@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -15,21 +16,23 @@ import (
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
 
 var (
-	ErrImageRequired     = errors.New("image is required when snapshot_id is not set")
-	ErrImageNotAllowed   = errors.New("image not allowed")
-	ErrInvalidCPU        = errors.New("cpu must be between 0.1 and 4")
-	ErrInvalidMemory     = errors.New("memory_mb must be between 128 and 8192")
-	ErrInvalidNetwork    = errors.New("network_policy must be none, egress-limited, or full")
-	ErrGetEnvironment    = errors.New("failed to get environment")
-	ErrListEnvironments  = errors.New("failed to list environments")
-	ErrCreateEnvironment = errors.New("failed to create environment")
-	ErrCreateContainer   = errors.New("failed to create container")
-	ErrStartContainer    = errors.New("failed to start container")
-	ErrDeleteEnvironment = errors.New("failed to delete environment")
-	ErrGetSnapshot       = errors.New("failed to get snapshot")
+	ErrImageRequired       = errors.New("image is required when snapshot_id is not set")
+	ErrImageNotAllowed     = errors.New("image not allowed")
+	ErrInvalidCPU          = errors.New("cpu must be between 0.1 and 4")
+	ErrInvalidMemory       = errors.New("memory_mb must be between 128 and 8192")
+	ErrInvalidNetwork      = errors.New("network_policy must be none or full; egress-limited is unsupported")
+	ErrGetEnvironment      = errors.New("failed to get environment")
+	ErrListEnvironments    = errors.New("failed to list environments")
+	ErrCreateEnvironment   = errors.New("failed to create environment")
+	ErrCreateContainer     = errors.New("failed to create container")
+	ErrStartContainer      = errors.New("failed to start container")
+	ErrEnvironmentCreating = errors.New("environment is being created; retry destroy after startup")
+	ErrDeleteEnvironment   = errors.New("failed to delete environment")
+	ErrGetSnapshot         = errors.New("failed to get snapshot")
 )
 
 type ImageNotAllowedError struct {
@@ -68,7 +71,9 @@ type CreateEnvironmentInput struct {
 	SnapshotID    string
 }
 
-func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, userID string, input CreateEnvironmentInput) (*domain.Environment, error) {
+func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, userID string, input CreateEnvironmentInput) (result *domain.Environment, err error) {
+	ctx, span := telemetry.Start(ctx, "service.provision")
+	defer func() { telemetry.End(span, err) }()
 	req := input
 
 	if req.SnapshotID != "" {
@@ -102,7 +107,7 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		req.NetworkPolicy = s.config.DefaultNetworkPolicy
 	}
 
-	if req.CPU < 0.1 || req.CPU > 4 {
+	if math.IsNaN(req.CPU) || req.CPU < 0.1 || req.CPU > 4 {
 		return nil, ErrInvalidCPU
 	}
 	if req.MemoryMB < 128 || req.MemoryMB > 8192 {
@@ -115,6 +120,7 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 	}
 
 	now := time.Now()
+	defer func() { telemetry.Provision(ctx, now, err) }()
 	env := &domain.Environment{
 		ID:       "env_" + strings.ReplaceAll(uuid.New().String(), "-", "")[:12],
 		TenantID: tenantID,
@@ -133,14 +139,20 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		ExpiresAt:  now.Add(s.config.MaxLifetime),
 	}
 
-	if err := s.store.Create(ctx, env); err != nil {
+	if err := s.store.Admit(ctx, env, s.config.TenantQuota); err != nil {
+		if errors.Is(err, store.ErrQuotaExceeded) {
+			return nil, err
+		}
 		s.logger.Error("failed to store environment", "error", err)
 		return nil, fmt.Errorf("%w: %v", ErrCreateEnvironment, err)
 	}
 
 	containerID, err := s.engine.CreateContainer(ctx, env)
 	if err != nil {
-		if delErr := s.store.Delete(ctx, env.ID, userID); delErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		env.ContainerID = containerID
+		if delErr := s.removeEnvironment(cleanupCtx, env); delErr != nil {
 			s.logger.Error("failed to delete environment after container create failure", "error", delErr, "env_id", env.ID)
 		}
 		s.logger.Error("failed to create container", "error", err, "env_id", env.ID)
@@ -163,8 +175,20 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 	s.injectSkills(ctx, userID, containerID)
 
 	env.Status = domain.StatusRunning
-	if err := s.store.Update(ctx, env); err != nil {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := s.store.Update(persistCtx, env); err != nil {
 		s.logger.Error("failed to update environment status to running", "error", err, "env_id", env.ID)
+		// Preserve best-effort status updates for deployments without quotas.
+		if s.config.TenantQuota == (domain.TenantQuota{}) {
+			return env, nil
+		}
+		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		if cleanupErr := s.removeEnvironment(cleanupCtx, env); cleanupErr != nil {
+			s.logger.Error("failed to roll back environment", "error", cleanupErr, "env_id", env.ID)
+		}
+		return nil, fmt.Errorf("%w: %v", ErrCreateEnvironment, err)
 	}
 
 	return env, nil
@@ -202,10 +226,20 @@ func (s *EnvironmentService) DestroyEnvironment(ctx context.Context, id, userID 
 		return fmt.Errorf("%w: %v", ErrGetEnvironment, err)
 	}
 
+	if env.Status == domain.StatusCreating {
+		return ErrEnvironmentCreating
+	}
 	return s.removeEnvironment(ctx, env)
 }
 
-func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.Environment) error {
+func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.Environment) (err error) {
+	ctx, span := telemetry.Start(ctx, "service.cleanup")
+	defer func() {
+		if err != nil {
+			telemetry.CleanupFailure(ctx)
+		}
+		telemetry.End(span, err)
+	}()
 	if env.ContainerID != "" {
 		if err := s.engine.StopContainer(ctx, env.ContainerID); err != nil {
 			s.logger.Error("failed to remove container", "error", err, "env_id", env.ID)

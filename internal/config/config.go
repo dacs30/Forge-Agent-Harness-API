@@ -5,9 +5,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"haas/internal/domain"
 )
 
 type Config struct {
+	TenantQuota          domain.TenantQuota
+	DeploymentID         string
 	ListenAddr           string
 	DockerHost           string
 	DefaultCPU           float64
@@ -30,6 +34,12 @@ type Config struct {
 
 func Load() *Config {
 	return &Config{
+		TenantQuota: domain.TenantQuota{
+			Environments: envOrDefaultInt("HAAS_TENANT_MAX_ENVIRONMENTS", 0),
+			CPU:          envOrDefaultFloat("HAAS_TENANT_MAX_CPU", 0),
+			MemoryMB:     envOrDefaultInt("HAAS_TENANT_MAX_MEMORY_MB", 0),
+		},
+		DeploymentID:         strings.TrimSpace(os.Getenv("HAAS_DEPLOYMENT_ID")),
 		ListenAddr:           envOrDefault("HAAS_LISTEN_ADDR", ":8080"),
 		DockerHost:           envOrDefault("DOCKER_HOST", ""),
 		DefaultCPU:           envOrDefaultFloat("HAAS_DEFAULT_CPU", 1.0),

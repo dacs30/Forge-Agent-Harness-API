@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
 
 const (
@@ -112,7 +114,11 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 		return conn.SetReadDeadline(time.Now().Add(wsPongWait))
 	})
 
-	ctx, cancel := context.WithCancel(r.Context())
+	parent, span := telemetry.Start(r.Context(), "service.interactive")
+	defer span.End()
+	code, failed := 0, true
+	defer func() { telemetry.Execution(parent, code, true, failed) }()
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
 	req := domain.ExecRequest{
@@ -122,13 +128,13 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 
 	session, err := h.engine.ExecInteractive(ctx, env.ContainerID, req)
 	if err != nil {
-		h.logger.Error("exec interactive failed", "error", err, "env_id", id)
+		h.logger.Error("exec interactive failed", "env_id", id)
 		wsSend(conn, nil, domain.WSOutputMessage{Stream: "error", Data: "failed to start session"})
 		conn.Close()
 		return
 	}
 
-	h.logger.Info("websocket exec started", "env_id", id, "command", cmd)
+	h.logger.Info("websocket exec started", "env_id", id)
 
 	// closeAll shuts down both the exec session and the WebSocket connection
 	// exactly once, regardless of which side exits first.
@@ -213,20 +219,24 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err != nil {
+				failed = !errors.Is(err, io.EOF) || ctx.Err() != nil
 				break
 			}
 		}
 
 		// Fetch exit code once the process finishes. Use a fresh context because
 		// the session context may already be cancelled (e.g. client disconnected).
-		exitCtx, exitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		exitCtx, exitCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer exitCancel()
 		exitCode, err := h.engine.ExecExitCode(exitCtx, session.ExecID())
 		if err != nil {
-			h.logger.Error("failed to get exit code", "error", err, "env_id", id)
+			h.logger.Error("failed to get exit code", "env_id", id)
 			exitCode = -1
 		}
-		wsSend(conn, &mu, domain.WSOutputMessage{Stream: "exit", Data: intToString(exitCode)}) //nolint:errcheck
+		code = exitCode
+		if err := wsSend(conn, &mu, domain.WSOutputMessage{Stream: "exit", Data: intToString(exitCode)}); err != nil {
+			failed = true
+		}
 	}()
 
 	// WebSocket → Docker: forward input and resize events.

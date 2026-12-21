@@ -8,7 +8,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"haas/internal/telemetry"
 )
 
 type contextKey string
@@ -31,8 +36,24 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
+			ctx, span := telemetry.Start(r.Context(), "api.request", trace.WithSpanKind(trace.SpanKindServer))
+			defer span.End()
+			if sc := span.SpanContext(); sc.IsValid() {
+				w.Header().Set("X-Trace-ID", sc.TraceID().String())
+			}
 			wrapped := &statusWriter{ResponseWriter: w, status: 200}
-			next.ServeHTTP(wrapped, r)
+			next.ServeHTTP(wrapped, r.WithContext(ctx))
+			span.SetAttributes(attribute.Int("http.response.status_code", wrapped.status))
+			if route := chi.RouteContext(ctx); route != nil {
+				span.SetAttributes(attribute.String("http.route", route.RoutePattern()))
+			}
+			if wrapped.status >= 500 {
+				span.SetStatus(codes.Error, "")
+			}
+			logger := logger
+			if sc := span.SpanContext(); sc.IsValid() {
+				logger = logger.With("trace_id", sc.TraceID().String())
+			}
 			logger.Info("request",
 				"method", r.Method,
 				"path", r.URL.Path,
@@ -70,13 +91,12 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return w.ResponseWriter.(http.Hijacker).Hijack()
 }
 
-
 func RecoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if err := recover(); err != nil {
-					logger.Error("panic recovered", "error", err, "path", r.URL.Path)
+					logger.Error("panic recovered", "path", r.URL.Path)
 					writeError(w, http.StatusInternalServerError, "internal server error")
 				}
 			}()

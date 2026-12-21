@@ -117,6 +117,8 @@ func (h *EnvironmentHandler) ListTenant(w http.ResponseWriter, r *http.Request) 
 
 func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, store.ErrQuotaExceeded):
+		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, service.ErrImageRequired):
 		writeError(w, http.StatusBadRequest, service.ErrImageRequired.Error())
 	case errors.Is(err, service.ErrImageNotAllowed):
@@ -142,6 +144,8 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 
 func writeDestroyEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrEnvironmentCreating):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
 	case errors.Is(err, service.ErrGetEnvironment):

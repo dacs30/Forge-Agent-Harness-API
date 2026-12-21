@@ -12,7 +12,7 @@ const (
 
 func (n NetworkPolicy) Valid() bool {
 	switch n {
-	case NetworkNone, NetworkEgressLimited, NetworkFull:
+	case NetworkNone, NetworkFull:
 		return true
 	}
 	return false
@@ -27,6 +27,13 @@ const (
 	StatusStopped   EnvironmentStatus = "stopped"
 	StatusDestroyed EnvironmentStatus = "destroyed"
 )
+
+// TenantQuota sets independent aggregate limits; zero means unlimited.
+type TenantQuota struct {
+	Environments int64
+	CPU          float64
+	MemoryMB     int64
+}
 
 type EnvironmentSpec struct {
 	Image         string            `json:"image"`

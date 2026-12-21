@@ -18,6 +18,7 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/google/uuid"
 
 	"haas/internal/config"
 	"haas/internal/domain"
@@ -49,6 +50,9 @@ func NewDockerEngine(cfg *config.Config, logger *slog.Logger) (*DockerEngine, er
 		return nil, fmt.Errorf("docker ping: %w", err)
 	}
 
+	if cfg.DeploymentID == "" {
+		cfg.DeploymentID = uuid.NewString()
+	}
 	return &DockerEngine{
 		client: cli,
 		logger: logger,
@@ -57,6 +61,9 @@ func NewDockerEngine(cfg *config.Config, logger *slog.Logger) (*DockerEngine, er
 }
 
 func (e *DockerEngine) CreateContainer(ctx context.Context, env *domain.Environment) (string, error) {
+	if !env.Spec.NetworkPolicy.Valid() {
+		return "", fmt.Errorf("unsupported network policy %q", env.Spec.NetworkPolicy)
+	}
 	// Check if the image already exists locally (e.g. snapshot images are local-only).
 	// Only pull from a registry when it is not found locally.
 	_, _, localErr := e.client.ImageInspectWithRaw(ctx, env.Spec.Image)
@@ -73,7 +80,7 @@ func (e *DockerEngine) CreateContainer(ctx context.Context, env *domain.Environm
 		e.logger.Info("image found locally, skipping pull", "image", env.Spec.Image, "env_id", env.ID)
 	}
 
-	containerCfg := containerConfig(env)
+	containerCfg := containerConfig(env, e.config.DeploymentID)
 
 	hostCfg := securityHostConfig(env.Spec)
 	hostCfg.NetworkMode = networkMode(env.Spec.NetworkPolicy)
@@ -87,7 +94,7 @@ func (e *DockerEngine) CreateContainer(ctx context.Context, env *domain.Environm
 	return resp.ID, nil
 }
 
-func containerConfig(env *domain.Environment) *container.Config {
+func containerConfig(env *domain.Environment, deploymentID string) *container.Config {
 	envVars := make([]string, 0, len(env.Spec.EnvVars))
 	for k, v := range env.Spec.EnvVars {
 		envVars = append(envVars, k+"="+v)
@@ -100,6 +107,7 @@ func containerConfig(env *domain.Environment) *container.Config {
 		// does not already exist in the image.
 		WorkingDir: defaultWorkspaceDir,
 		Labels: map[string]string{
+			"haas.deployment.id":  deploymentID,
 			"haas.environment.id": env.ID,
 			"haas.managed":        "true",
 		},
@@ -115,16 +123,50 @@ func (e *DockerEngine) StartContainer(ctx context.Context, containerID string) e
 	return nil
 }
 
+type ContainerInfo struct {
+	ID, EnvID, State string
+	Owned            bool
+}
+
+// Snapshot images may pass labels on to unrelated containers. Require
+// the exact generated name in addition to all three ownership labels.
+func ownsContainer(labels map[string]string, name, owner string) bool {
+	id := labels["haas.environment.id"]
+	return strings.TrimSpace(owner) != "" && labels["haas.deployment.id"] == owner && labels["haas.managed"] == "true" && id != "" && name == "/haas-"+id
+}
+
+func (e *DockerEngine) Containers(ctx context.Context) ([]ContainerInfo, error) {
+	list, err := e.client.ContainerList(ctx, container.ListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]ContainerInfo, 0, len(list))
+	for _, c := range list {
+		owned := len(c.Names) > 0 && ownsContainer(c.Labels, c.Names[0], e.config.DeploymentID)
+		result = append(result, ContainerInfo{ID: c.ID, EnvID: c.Labels["haas.environment.id"], State: c.State, Owned: owned})
+	}
+	return result, nil
+}
+
 func (e *DockerEngine) StopContainer(ctx context.Context, containerID string) error {
+	info, err := e.client.ContainerInspect(ctx, containerID)
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect before removal: %w", err)
+	}
+	if info.ContainerJSONBase == nil || info.ID != containerID || info.Config == nil || !ownsContainer(info.Config.Labels, info.Name, e.config.DeploymentID) {
+		return fmt.Errorf("refusing to remove unowned container %s", containerID)
+	}
 	timeout := 10
 	stopOpts := container.StopOptions{Timeout: &timeout}
 	if err := e.client.ContainerStop(ctx, containerID, stopOpts); err != nil {
-		e.logger.Warn("container stop error (may already be stopped)", "error", err, "container_id", containerID[:12])
+		e.logger.Warn("container stop error (may already be stopped)", "error", err, "container_id", containerID)
 	}
 
 	if err := e.client.ContainerRemove(ctx, containerID, container.RemoveOptions{
-		Force:         true,
-		RemoveVolumes: true,
+		Force: true,
 	}); err != nil {
 		if errdefs.IsNotFound(err) {
 			return nil
@@ -132,7 +174,7 @@ func (e *DockerEngine) StopContainer(ctx context.Context, containerID string) er
 		return fmt.Errorf("container remove: %w", err)
 	}
 
-	e.logger.Info("container removed", "container_id", containerID[:12])
+	e.logger.Info("container removed", "container_id", containerID)
 	return nil
 }
 

@@ -9,6 +9,7 @@ import (
 )
 
 type MemoryStore struct {
+	activity
 	mu          sync.RWMutex
 	envs        map[string]*domain.Environment
 	snapshots   map[string]*domain.Snapshot
@@ -33,10 +34,30 @@ func NewMemoryStore(idleTimeout, maxLifetime time.Duration) *MemoryStore {
 	}
 }
 
-func (s *MemoryStore) Create(_ context.Context, env *domain.Environment) error {
+func (s *MemoryStore) Create(ctx context.Context, env *domain.Environment) error {
+	return s.Admit(ctx, env, domain.TenantQuota{})
+}
+
+func (s *MemoryStore) Admit(ctx context.Context, env *domain.Environment, q domain.TenantQuota) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.envs[env.ID] = env
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if q != (domain.TenantQuota{}) {
+		var u tenantUsage
+		for _, e := range s.envs {
+			if e.TenantID == env.TenantID {
+				u.environments++
+				u.nanoCPU += int64(e.Spec.CPU * 1e9)
+				u.memoryMB += e.Spec.MemoryMB
+			}
+		}
+		if err := u.check(q, env.Spec); err != nil {
+			return err
+		}
+	}
+	s.envs[env.ID] = new(*env)
 	return nil
 }
 
@@ -51,7 +72,20 @@ func (s *MemoryStore) Get(_ context.Context, id, userID string) (*domain.Environ
 	if userID != "" && env.UserID != userID {
 		return nil, ErrNotFound // do not reveal existence to other tenants
 	}
-	return env, nil
+	return new(*env), nil
+}
+
+func (s *MemoryStore) Touch(_ context.Context, id, userID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env := s.envs[id]
+	if env == nil || env.UserID != userID {
+		return ErrNotFound
+	}
+	if env.Status == domain.StatusRunning {
+		env.LastUsedAt = time.Now()
+	}
+	return nil
 }
 
 func (s *MemoryStore) Update(_ context.Context, env *domain.Environment) error {
@@ -64,7 +98,7 @@ func (s *MemoryStore) Update(_ context.Context, env *domain.Environment) error {
 	if existing.UserID != env.UserID {
 		return ErrNotFound // do not reveal existence to other tenants
 	}
-	s.envs[env.ID] = env
+	s.envs[env.ID] = new(*env)
 	return nil
 }
 
@@ -83,6 +117,18 @@ func (s *MemoryStore) Delete(_ context.Context, id, userID string) error {
 	return nil
 }
 
+func (s *MemoryStore) CountRunning(context.Context) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var n int64
+	for _, env := range s.envs {
+		if env.Status == domain.StatusRunning {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // List returns all environments. If userID is non-empty, only that user's environments are returned.
 func (s *MemoryStore) List(_ context.Context, userID string) ([]*domain.Environment, error) {
 	s.mu.RLock()
@@ -92,7 +138,7 @@ func (s *MemoryStore) List(_ context.Context, userID string) ([]*domain.Environm
 		if userID != "" && env.UserID != userID {
 			continue
 		}
-		result = append(result, env)
+		result = append(result, new(*env))
 	}
 	return result, nil
 }
@@ -104,7 +150,7 @@ func (s *MemoryStore) ListByTenant(_ context.Context, tenantID string) ([]*domai
 	result := make([]*domain.Environment, 0, len(s.envs))
 	for _, env := range s.envs {
 		if env.TenantID == tenantID {
-			result = append(result, env)
+			result = append(result, new(*env))
 		}
 	}
 	return result, nil
@@ -122,10 +168,10 @@ func (s *MemoryStore) ListExpired(_ context.Context) ([]*domain.Environment, err
 		idleExpired := now.Sub(env.LastUsedAt) > s.idleTimeout
 		lifetimeExpired := now.After(env.ExpiresAt)
 		if idleExpired || lifetimeExpired {
-			expired = append(expired, env)
+			expired = append(expired, new(*env))
 		}
 	}
-	return expired, nil
+	return s.filterIdle(expired), nil
 }
 
 // BootstrapUser is a no-op for the in-memory store.

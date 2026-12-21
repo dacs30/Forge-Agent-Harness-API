@@ -54,7 +54,7 @@ env, err := client.CreateEnvironment(ctx, apitypes.CreateEnvironmentRequest{
     CPU:           1.0,           // 0.1–4.0 (default 1.0)
     MemoryMB:      2048,          // 128–8192 (default 2048)
     DiskMB:        4096,          // default 4096
-    NetworkPolicy: "none",        // "none" | "egress-limited" | "full"
+    NetworkPolicy: "none",        // "none" | "full"
     EnvVars:       map[string]string{"DEBUG": "1"},
 })
 
