@@ -56,7 +56,9 @@ env, err := client.CreateEnvironment(ctx, apitypes.CreateEnvironmentRequest{
     DiskMB:        4096,          // default 4096
     NetworkPolicy: "none",        // "none" | "full"
     EnvVars:       map[string]string{"DEBUG": "1"},
+    Skills:        []string{"pdf"}, // nil = all registered skills, []string{} = none
 })
+// Skills that failed to install are listed in env.SkillFailures; err stays nil.
 
 // List all active environments.
 envs, err := client.ListEnvironments(ctx)

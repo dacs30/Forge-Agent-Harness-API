@@ -88,7 +88,25 @@ func (c *Client) dispatchCreateEnvironment(ctx context.Context, raw json.RawMess
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Environment created.\nID: %s\nStatus: %s\nImage: %s", env.ID, env.Status, env.Image), nil
+	return fmt.Sprintf("Environment created.\nID: %s\nStatus: %s\nImage: %s", env.ID, env.Status, env.Image) +
+		formatSkillFailures(env.SkillFailures), nil
+}
+
+// formatSkillFailures renders skills that were not installed, or "" if none.
+func formatSkillFailures(failures []apitypes.SkillFailure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\nSkills not installed:")
+	for _, f := range failures {
+		sb.WriteString("\n- ")
+		if f.Name != "" {
+			sb.WriteString(f.Name + ": ")
+		}
+		sb.WriteString(f.Reason)
+	}
+	return sb.String()
 }
 
 func (c *Client) dispatchListEnvironments(ctx context.Context) (string, error) {
@@ -267,11 +285,12 @@ func (c *Client) dispatchListSnapshots(ctx context.Context) (string, error) {
 
 func (c *Client) dispatchRestoreSnapshot(ctx context.Context, raw json.RawMessage) (string, error) {
 	var input struct {
-		SnapshotID    string  `json:"snapshot_id"`
-		CPU           float64 `json:"cpu"`
-		MemoryMB      int64   `json:"memory_mb"`
-		DiskMB        int64   `json:"disk_mb"`
-		NetworkPolicy string  `json:"network_policy"`
+		SnapshotID    string   `json:"snapshot_id"`
+		CPU           float64  `json:"cpu"`
+		MemoryMB      int64    `json:"memory_mb"`
+		DiskMB        int64    `json:"disk_mb"`
+		NetworkPolicy string   `json:"network_policy"`
+		Skills        []string `json:"skills"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
@@ -281,12 +300,13 @@ func (c *Client) dispatchRestoreSnapshot(ctx context.Context, raw json.RawMessag
 		MemoryMB:      input.MemoryMB,
 		DiskMB:        input.DiskMB,
 		NetworkPolicy: input.NetworkPolicy,
+		Skills:        input.Skills,
 	})
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Environment restored from snapshot.\nID: %s\nStatus: %s\nImage: %s",
-		env.ID, env.Status, env.Image), nil
+		env.ID, env.Status, env.Image) + formatSkillFailures(env.SkillFailures), nil
 }
 
 func (c *Client) dispatchDeleteSnapshot(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -308,6 +328,14 @@ func (c *Client) dispatchDeleteSnapshot(ctx context.Context, raw json.RawMessage
 type prop struct {
 	Type        string `json:"type"`
 	Description string `json:"description,omitempty"`
+	Items       *prop  `json:"items,omitempty"`
+}
+
+// skillsProp selects registered skills on the create and restore tools.
+var skillsProp = prop{
+	Type:        "array",
+	Description: "Names of registered skills to install. Omit to install all registered skills; pass an empty array to install none.",
+	Items:       &prop{Type: "string"},
 }
 
 // schema builds a JSON Schema object from a property map and optional required fields.
@@ -333,6 +361,7 @@ var toolCreateEnvironment = ToolDefinition{
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
 		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
+		"skills":         skillsProp,
 	}),
 }
 
@@ -421,6 +450,7 @@ var toolRestoreSnapshot = ToolDefinition{
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
 		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
+		"skills":         skillsProp,
 	}, "snapshot_id"),
 }
 

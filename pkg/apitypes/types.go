@@ -12,12 +12,25 @@ type CreateEnvironmentRequest struct {
 	NetworkPolicy string            `json:"network_policy,omitempty"`
 	EnvVars       map[string]string `json:"env_vars,omitempty"`
 	SnapshotID    string            `json:"snapshot_id,omitempty"`
+	// Skills names the registered skills to install. Nil installs every
+	// registered skill; an empty non-nil slice ([]string{}) installs none.
+	Skills []string `json:"skills,omitzero"`
 }
 
 type CreateEnvironmentResponse struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Image  string `json:"image"`
+	// SkillFailures lists skills that could not be installed. The environment
+	// is running regardless.
+	SkillFailures []SkillFailure `json:"skill_failures,omitempty"`
+}
+
+// SkillFailure describes a skill that could not be installed during creation.
+// Name is empty when the skill library itself could not be listed.
+type SkillFailure struct {
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason"`
 }
 
 type ExecRequest struct {

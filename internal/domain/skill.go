@@ -27,6 +27,13 @@ func (s *Skill) InstallDir(baseDir string) string {
 	return path.Join(baseDir, s.Name)
 }
 
+// SkillFailure reports a registered skill that could not be installed while an
+// environment was being provisioned. Reason is safe to show to API consumers.
+type SkillFailure struct {
+	Name   string `json:"name,omitempty"` // empty when the library itself could not be listed
+	Reason string `json:"reason"`
+}
+
 // InstalledSkill describes a skill discovered inside a running container's skills
 // directory. It carries the SKILL.md frontmatter (name + description) so an
 // external agent can decide whether to load the full skill (progressive
