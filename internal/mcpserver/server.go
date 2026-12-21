@@ -33,6 +33,7 @@ func New(haasURL string, apiKeys []string) *Server {
 		apiKeys: apiKeys,
 	}
 	s.registerTools()
+	s.registerSDKTools()
 	s.registerResources()
 	return s
 }
@@ -339,6 +340,9 @@ func (s *Server) registerTools() {
 			mcp.WithString("snapshot_id",
 				mcp.Required(),
 				mcp.Description("The snapshot ID to restore from"),
+			),
+			mcp.WithObject("env_vars",
+				mcp.Description("Environment variables to set inside the container (key-value map)"),
 			),
 			mcp.WithNumber("cpu",
 				mcp.Description("CPU cores to allocate (0.1–4.0, default 1.0)"),

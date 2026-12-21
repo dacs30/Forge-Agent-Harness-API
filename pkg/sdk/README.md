@@ -111,6 +111,34 @@ fmt.Println(string(content))
 err := client.WriteFile(ctx, envID, "/app/main.py", `print("hello")`)
 ```
 
+#### Skills
+
+```go
+// Build an archive from in-memory text files, or open an existing tar.gz.
+archive, err := sdk.PackSkill(map[string]string{
+    "SKILL.md": "---\nname: my-skill\ndescription: Greets people\n---\nSay hello.",
+})
+
+// Register it in the user's library, or install it into one environment.
+skill, err := client.RegisterSkill(ctx, "my-skill", bytes.NewReader(archive))
+err = client.InstallSkillToEnvironment(ctx, envID, "my-skill", bytes.NewReader(archive))
+
+skills, err := client.ListSkills(ctx)
+skill, err = client.GetSkill(ctx, skill.ID)
+err = client.DeleteSkill(ctx, skill.ID)
+installed, err := client.ListInstalledSkills(ctx, envID)
+```
+
+#### Tenant admin
+
+These return resources across every end-user under the API key, even on a client scoped with `ForUser`. Use them in trusted service-owner code only.
+
+```go
+envs, err := client.ListTenantEnvironments(ctx)
+snaps, err := client.ListTenantSnapshots(ctx)
+skills, err := client.ListTenantSkills(ctx)
+```
+
 ---
 
 ## Agent Integration
@@ -237,6 +265,19 @@ func mustMarshal(v any) any {
 | `haas_list_files` | List files at a path |
 | `haas_read_file` | Read a file |
 | `haas_write_file` | Write a file |
+| `haas_register_skill` | Register (or replace) a skill from a map of file paths to text contents |
+| `haas_list_skills` | List skills in the user's library |
+| `haas_get_skill` | Get a registered skill's metadata |
+| `haas_delete_skill` | Delete a skill from the library |
+| `haas_install_skill` | Install a skill into one running environment |
+| `haas_list_installed_skills` | List skills installed in an environment |
+| `haas_create_snapshot` | Save an environment's filesystem as a snapshot |
+| `haas_list_snapshots` | List saved snapshots |
+| `haas_get_snapshot` | Get snapshot details |
+| `haas_restore_snapshot` | Create an environment from a snapshot |
+| `haas_delete_snapshot` | Delete a snapshot |
+
+Tools act with the scope of the client that dispatches them. When the agent works for an end-user, dispatch with `client.ForUser(id)`; tenant-admin operations are deliberately not offered as tools. See [docs/parity.md](../../docs/parity.md) for the full comparison with REST and MCP.
 
 ---
 
