@@ -17,11 +17,18 @@ var ErrNotFound = errors.New("environment not found")
 type Store interface {
 	// Environment operations
 	Create(ctx context.Context, env *domain.Environment) error
+	// Admit atomically checks aggregate tenant usage and inserts the reservation.
+	Admit(ctx context.Context, env *domain.Environment, quota domain.TenantQuota) error
 	Get(ctx context.Context, id, userID string) (*domain.Environment, error)
 	Update(ctx context.Context, env *domain.Environment) error
 	Delete(ctx context.Context, id, userID string) error
 	List(ctx context.Context, userID string) ([]*domain.Environment, error)
+	CountRunning(ctx context.Context) (int64, error)
 	ListExpired(ctx context.Context) ([]*domain.Environment, error)
+	// Return a release function, or nil if the competing operation won.
+	BeginCommand(id string) func()
+	ClaimExpiry(env *domain.Environment) func()
+	Touch(ctx context.Context, id, userID string) error
 
 	// BootstrapUser persists a key-hash → user-ID mapping on startup.
 	// Called once per API key when using a persistent store.

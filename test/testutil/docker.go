@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -11,9 +12,13 @@ import (
 // SkipIfNoDocker skips the test if Docker is not available.
 func SkipIfNoDocker(t *testing.T) {
 	t.Helper()
+	unavailable := t.Skipf
+	if os.Getenv("HAAS_REQUIRE_DOCKER") == "1" {
+		unavailable = t.Fatalf
+	}
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {
-		t.Skipf("skipping: docker client error: %v", err)
+		unavailable("docker client error: %v", err)
 		return
 	}
 	defer cli.Close()
@@ -21,6 +26,6 @@ func SkipIfNoDocker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := cli.Ping(ctx); err != nil {
-		t.Skipf("skipping: docker not available: %v", err)
+		unavailable("docker not available: %v", err)
 	}
 }

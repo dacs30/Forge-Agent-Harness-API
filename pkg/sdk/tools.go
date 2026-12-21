@@ -332,7 +332,7 @@ var toolCreateEnvironment = ToolDefinition{
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
-		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated), 'egress-limited', or 'full' (default: 'none')"},
+		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
 	}),
 }
 
@@ -420,7 +420,7 @@ var toolRestoreSnapshot = ToolDefinition{
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
-		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated), 'egress-limited', or 'full' (default: 'none')"},
+		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
 	}, "snapshot_id"),
 }
 

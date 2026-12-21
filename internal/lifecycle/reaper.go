@@ -6,11 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
 
 type Reaper struct {
+	obs         *telemetry.Instruments
 	store       store.Store
 	engine      engine.Engine
 	logger      *slog.Logger
@@ -31,6 +34,12 @@ func NewReaper(s store.Store, e engine.Engine, l *slog.Logger, idleTimeout, maxL
 		interval:    30 * time.Second,
 		stopCh:      make(chan struct{}),
 	}
+}
+
+// WithTelemetry configures the reaper before Start.
+func (r *Reaper) WithTelemetry(obs *telemetry.Instruments) *Reaper {
+	r.obs = obs
+	return r
 }
 
 func (r *Reaper) Start() {
@@ -59,38 +68,66 @@ func (r *Reaper) Stop() {
 }
 
 func (r *Reaper) reap() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(r.obs.Context(context.Background()), 30*time.Second)
 	defer cancel()
+	ctx, span := telemetry.Start(ctx, "lifecycle.reap")
+	defer span.End()
 
 	expired, err := r.store.ListExpired(ctx)
 	if err != nil {
 		r.logger.Error("failed to list expired environments", "error", err)
+		telemetry.CleanupFailure(ctx)
 		return
 	}
 
 	reaped := 0
 	for _, env := range expired {
-		r.logger.Info("reaping expired environment",
-			"env_id", env.ID,
-			"last_used", env.LastUsedAt,
-			"expires_at", env.ExpiresAt,
-		)
-
-		if env.ContainerID != "" {
-			if err := r.engine.StopContainer(ctx, env.ContainerID); err != nil {
-				r.logger.Warn("container removal failed; will retry next cycle", "error", err, "env_id", env.ID)
-				continue
-			}
-		}
-
-		if err := r.store.Delete(ctx, env.ID, ""); err != nil { // "" = admin bypass, cleans all tenants
-			r.logger.Error("failed to delete environment during reap", "error", err, "env_id", env.ID)
+		// Startup owns cleanup until it publishes a container ID or rolls back.
+		if env.Status == domain.StatusCreating {
 			continue
 		}
-		reaped++
+		if r.reapOne(ctx, env) {
+			reaped++
+		}
 	}
-
 	if len(expired) > 0 {
 		r.logger.Info("reaper cycle complete", "reaped", reaped)
 	}
+}
+
+func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) bool {
+	release := r.store.ClaimExpiry(candidate)
+	if release == nil {
+		return false
+	}
+	defer release()
+	// A command may have finished since ListExpired returned.
+	env, err := r.store.Get(ctx, candidate.ID, candidate.UserID)
+	if err != nil {
+		r.logger.Warn("cannot recheck expired environment", "error", err)
+		return false
+	}
+	if env.ContainerID != candidate.ContainerID || env.Status != candidate.Status || (time.Now().Before(env.ExpiresAt) && time.Since(env.LastUsedAt) <= r.idleTimeout) {
+		return false
+	}
+	r.logger.Info("reaping expired environment",
+		"env_id", env.ID,
+		"last_used", env.LastUsedAt,
+		"expires_at", env.ExpiresAt,
+	)
+
+	if env.ContainerID != "" {
+		if err := (engine.Traced{Engine: r.engine}).StopContainer(ctx, env.ContainerID); err != nil {
+			telemetry.CleanupFailure(ctx)
+			r.logger.Warn("container removal failed; will retry next cycle", "error", err, "env_id", env.ID)
+			return false
+		}
+	}
+
+	if err := r.store.Delete(ctx, env.ID, ""); err != nil { // "" = admin bypass, cleans all tenants
+		telemetry.CleanupFailure(ctx)
+		r.logger.Error("failed to delete environment during reap", "error", err, "env_id", env.ID)
+		return false
+	}
+	return true
 }

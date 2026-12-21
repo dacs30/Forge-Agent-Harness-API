@@ -595,18 +595,22 @@ Every container is hardened:
 - **PID limit: 256** — prevents fork bombs
 - **Memory hard limit** — no swap, enforced ceiling
 - **CPU limit** — capped cores via NanoCPUs
-- **Network isolation** — `none`, `egress-limited`, or `full`
+- **Network isolation** — `none` or `full`
 
 The MCP server requires the same Bearer token as the REST API. Requests without a valid `Authorization: Bearer <key>` header are rejected with 401.
 
 ---
+
+## Operations
+
+Before upgrading, review [deployment ownership and legacy container migration](docs/lifecycle.md). Run one server per database. [Tenant quotas](docs/quotas.md) and [OpenTelemetry export](docs/telemetry.md) are opt-in.
 
 ## Network Policies
 
 | Policy | Behavior |
 |--------|----------|
 | `none` | Complete network isolation — no inbound or outbound |
-| `egress-limited` | Bridge networking (MVP — production would use iptables rules) |
+| `egress-limited` | Unsupported: creation returns HTTP 400, including when configured as the default. Existing containers are not reconfigured. |
 | `full` | Full bridge networking — unrestricted access |
 
 ---
@@ -624,6 +628,18 @@ make lint              # Run golangci-lint
 make clean             # Remove build artifacts
 make deps              # Tidy go modules
 ```
+
+Pushes and pull requests run two CI jobs. To reproduce them locally:
+
+```bash
+make build build-mcp
+go vet -tags=integration ./...
+go test -race ./...
+docker info
+HAAS_REQUIRE_DOCKER=1 HAAS_DEFAULT_DISK_MB=0 make test-integration
+```
+
+CI requires a reachable Docker daemon instead of skipping tests. The integration job disables per-container disk sizing because hosted runners may not support storage quotas.
 
 ---
 

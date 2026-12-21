@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
 	_ "modernc.org/sqlite"
@@ -24,6 +25,7 @@ import (
 	"haas/internal/lifecycle"
 	"haas/internal/mcpserver"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
 
 func main() {
@@ -41,6 +43,7 @@ func main() {
 
 	authMgr := auth.New(cfg.APIKeys)
 
+	sweepOrphans := cfg.DeploymentID != ""
 	appStore, err := openStore(cfg, logger)
 	if err != nil {
 		logger.Error("failed to open store", "error", err)
@@ -62,7 +65,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	reaper := lifecycle.NewReaper(appStore, eng, logger, cfg.IdleTimeout, cfg.MaxLifetime)
+	startupCtx, stopStartup := context.WithTimeout(ctx, 2*time.Minute)
+	err = lifecycle.Reconcile(startupCtx, appStore, eng, sweepOrphans)
+	stopStartup()
+	if err != nil {
+		logger.Error("startup reconciliation failed", "error", err)
+		os.Exit(1)
+	}
+	obs, shutdown, err := telemetry.Configure(ctx, appStore.CountRunning)
+	if err != nil {
+		logger.Error("cannot configure telemetry")
+		os.Exit(1)
+	}
+	defer func() {
+		flush, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := shutdown(flush); err != nil {
+			logger.Warn("telemetry flush failed")
+		}
+	}()
+	reaper := lifecycle.NewReaper(appStore, eng, logger, cfg.IdleTimeout, cfg.MaxLifetime).WithTelemetry(obs)
 	go reaper.Start()
 
 	router := api.NewRouter(appStore, eng, logger, cfg, authMgr)
@@ -92,6 +114,7 @@ func main() {
 	srv := &http.Server{
 		Addr:         cfg.ListenAddr,
 		Handler:      router,
+		BaseContext:  func(net.Listener) context.Context { return obs.Context(context.Background()) },
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 0, // disabled for streaming
 		IdleTimeout:  120 * time.Second,
@@ -124,6 +147,9 @@ func main() {
 // store when HAAS_DB_URL is not set.
 func openStore(cfg *config.Config, logger *slog.Logger) (store.Store, error) {
 	if cfg.DBURL == "" {
+		if cfg.DeploymentID == "" {
+			cfg.DeploymentID = uuid.NewString()
+		}
 		logger.Info("using in-memory store (set HAAS_DB_URL for persistence)")
 		return store.NewMemoryStore(cfg.IdleTimeout, cfg.MaxLifetime), nil
 
@@ -148,5 +174,13 @@ func openStore(cfg *config.Config, logger *slog.Logger) (store.Store, error) {
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 
-	return store.NewSQLStore(db, driver, cfg.IdleTimeout, cfg.MaxLifetime)
+	s, err := store.NewSQLStore(db, driver, cfg.IdleTimeout, cfg.MaxLifetime)
+	if err == nil && cfg.DeploymentID == "" {
+		cfg.DeploymentID, err = s.DefaultDeploymentID()
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
 }

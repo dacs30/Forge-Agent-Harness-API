@@ -15,6 +15,7 @@ import (
 	"haas/internal/engine"
 	"haas/internal/service"
 	"haas/internal/store"
+	"haas/internal/telemetry"
 )
 
 type ExecHandler struct {
@@ -49,6 +50,14 @@ func (h *ExecHandler) Exec(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 	}
 
+	ctx, span := telemetry.Start(ctx, "service.exec")
+	defer span.End()
+	var exitCode int
+	var known bool
+	failed := true
+	if len(req.Command) > 0 {
+		defer func() { telemetry.Execution(ctx, exitCode, known, failed) }()
+	}
 	session, err := h.service.StartExec(ctx, r.Context(), target, req)
 	if err != nil {
 		writeStartExecError(w, err)
@@ -87,12 +96,16 @@ func (h *ExecHandler) Exec(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get exit code
-	if exitCode, ok := h.service.ExitCode(ctx, session); ok {
+	failed = err != nil
+	exitCode, known = h.service.ExitCode(ctx, session)
+	if known {
 		event := domain.ExecEvent{
 			Stream: "exit",
 			Data:   intToString(exitCode),
 		}
-		encoder.Encode(event)
+		if err := encoder.Encode(event); err != nil {
+			failed = true
+		}
 		flusher.Flush()
 	}
 }
@@ -110,6 +123,8 @@ func writePrepareExecError(w http.ResponseWriter, err error) {
 
 func writeStartExecError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, service.ErrEnvironmentNotRunning):
+		writeError(w, http.StatusConflict, "environment is not running")
 	case errors.Is(err, service.ErrCommandRequired):
 		writeError(w, http.StatusBadRequest, "command is required")
 	default:

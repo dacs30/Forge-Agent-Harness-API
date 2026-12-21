@@ -1,0 +1,67 @@
+package store
+
+import (
+	"sync"
+	"time"
+
+	"haas/internal/domain"
+)
+
+// Commands belong to the attached server process, not persistent state.
+// A restart must never leave a permanent idle exemption.
+type activity struct {
+	mu       sync.Mutex
+	commands map[string]int
+	reaping  map[string]bool
+}
+
+func (a *activity) BeginCommand(id string) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reaping[id] {
+		return nil
+	}
+	if a.commands == nil {
+		a.commands = make(map[string]int)
+	}
+	a.commands[id]++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.commands[id]--
+		if a.commands[id] == 0 {
+			delete(a.commands, id)
+		}
+	}
+}
+
+func (a *activity) protected(env *domain.Environment) bool {
+	return a.commands[env.ID] > 0 && time.Now().Before(env.ExpiresAt)
+}
+
+func (a *activity) filterIdle(rows []*domain.Environment) []*domain.Environment {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	result := rows[:0]
+	for _, env := range rows {
+		if !a.protected(env) {
+			result = append(result, env)
+		}
+	}
+	return result
+}
+
+// ClaimExpiry closes the race between listing candidates and stopping Docker.
+// New commands are excluded while the reaper rechecks the row and removes it.
+func (a *activity) ClaimExpiry(env *domain.Environment) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.protected(env) || a.reaping[env.ID] {
+		return nil
+	}
+	if a.reaping == nil {
+		a.reaping = make(map[string]bool)
+	}
+	a.reaping[env.ID] = true
+	return func() { a.mu.Lock(); defer a.mu.Unlock(); delete(a.reaping, env.ID) }
+}

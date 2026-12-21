@@ -31,11 +31,17 @@ func TestExecService_StartExec_CommandRequired(t *testing.T) {
 	}
 }
 
+type touchFailStore struct{ store.Store }
+
+func (*touchFailStore) Touch(context.Context, string, string) error {
+	return errors.New("touch failed")
+}
+
 func TestExecService_StartExec_LastUsedUpdateFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
 	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
-	svc := NewExecService(&updateFailStore{Store: mem}, &engine.MockEngine{
+	svc := NewExecService(&touchFailStore{Store: mem}, &engine.MockEngine{
 		ExecFn: func(context.Context, string, domain.ExecRequest) (io.ReadCloser, error) {
 			return io.NopCloser(emptyReader{}), nil
 		},

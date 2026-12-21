@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"haas/internal/domain"
 )
 
@@ -15,6 +17,7 @@ import (
 // Times are stored as Unix seconds (BIGINT) to avoid driver/timezone inconsistencies.
 // EnvVars are stored as a JSON blob.
 type SQLStore struct {
+	activity
 	db          *sql.DB
 	isPG        bool // true = use $N placeholders; false = use ?
 	idleTimeout time.Duration
@@ -30,10 +33,28 @@ func NewSQLStore(db *sql.DB, driver string, idleTimeout, maxLifetime time.Durati
 		idleTimeout: idleTimeout,
 		maxLifetime: maxLifetime,
 	}
+	if !s.isPG {
+		// Serialize local SQLite writers and keep :memory: on a single database.
+		db.SetMaxOpenConns(1)
+	}
 	if err := s.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	return s, nil
+}
+
+// DefaultDeploymentID scopes ordinary container operations to this database.
+// It does not enable orphan removal, which requires explicit configuration.
+func (s *SQLStore) DefaultDeploymentID() (string, error) {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS haas_deployment (singleton INTEGER PRIMARY KEY, owner_id TEXT NOT NULL)`); err != nil {
+		return "", err
+	}
+	if _, err := s.db.Exec(s.rebind(`INSERT INTO haas_deployment (singleton,owner_id) VALUES (1,?) ON CONFLICT (singleton) DO NOTHING`), uuid.NewString()); err != nil {
+		return "", err
+	}
+	var id string
+	err := s.db.QueryRow(`SELECT owner_id FROM haas_deployment WHERE singleton=1`).Scan(&id)
+	return id, err
 }
 
 // --- Schema ------------------------------------------------------------------
@@ -62,7 +83,7 @@ CREATE TABLE IF NOT EXISTS environments (
     last_used_at        BIGINT NOT NULL,
     expires_at          BIGINT NOT NULL,
     spec_image          TEXT   NOT NULL,
-    spec_cpu            REAL   NOT NULL,
+    spec_cpu            DOUBLE PRECISION NOT NULL,
     spec_memory_mb      BIGINT NOT NULL,
     spec_disk_mb        BIGINT NOT NULL,
     spec_network_policy TEXT   NOT NULL,
@@ -166,6 +187,11 @@ func (s *SQLStore) migrate() error {
 	// (which are not in the users table) can be stored without a violation.
 	if s.isPG {
 		for _, stmt := range []string{
+			// PostgreSQL REAL rounds fractional CPU to float32. Widen legacy values
+			// through their decimal representation to preserve common limits like 0.1.
+			`DO $$ BEGIN IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='environments'::regclass AND attname='spec_cpu' AND atttypid='real'::regtype) THEN
+ ALTER TABLE environments ALTER COLUMN spec_cpu TYPE double precision USING spec_cpu::text::double precision;
+ END IF; END $$`,
 			"ALTER TABLE environments DROP CONSTRAINT IF EXISTS environments_user_id_fkey",
 			"ALTER TABLE snapshots DROP CONSTRAINT IF EXISTS snapshots_user_id_fkey",
 		} {
@@ -245,7 +271,50 @@ func (s *SQLStore) BootstrapUser(ctx context.Context, keyHash, userID string) er
 	return nil
 }
 
+func (s *SQLStore) Admit(ctx context.Context, env *domain.Environment, q domain.TenantQuota) error {
+	if q == (domain.TenantQuota{}) {
+		return s.Create(ctx, env)
+	}
+	// Acquire the SQLite write lock before reading, even for an empty tenant.
+	lock := "UPDATE environments SET id=id WHERE 0"
+	var args []any
+	opts := &sql.TxOptions{}
+	if s.isPG {
+		// A separate read-committed statement after the lock sees the previous
+		// holder's commit, including when other replicas race the first insert.
+		opts.Isolation = sql.LevelReadCommitted
+		lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+		args = []any{env.TenantID}
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // No-op after commit.
+	if _, err := tx.ExecContext(ctx, lock, args...); err != nil {
+		return err
+	}
+	var u tenantUsage
+	query := s.rebind(`SELECT COUNT(*), COALESCE(SUM(CAST(FLOOR(spec_cpu*1000000000) AS BIGINT)),0), COALESCE(SUM(spec_memory_mb),0) FROM environments WHERE tenant_id=?`)
+	if err := tx.QueryRowContext(ctx, query, env.TenantID).Scan(&u.environments, &u.nanoCPU, &u.memoryMB); err != nil {
+		return err
+	}
+	if err := u.check(q, env.Spec); err != nil {
+		return err
+	}
+	if err := s.insert(ctx, tx, env); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *SQLStore) Create(ctx context.Context, env *domain.Environment) error {
+	return s.insert(ctx, s.db, env)
+}
+
+func (s *SQLStore) insert(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, env *domain.Environment) error {
 	envVars, err := marshalEnvVars(env.Spec.EnvVars)
 	if err != nil {
 		return err
@@ -255,7 +324,7 @@ func (s *SQLStore) Create(ctx context.Context, env *domain.Environment) error {
 			(id, user_id, tenant_id, status, container_id, created_at, last_used_at, expires_at,
 			 spec_image, spec_cpu, spec_memory_mb, spec_disk_mb, spec_network_policy, spec_env_vars)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-	_, err = s.db.ExecContext(ctx, q,
+	_, err = db.ExecContext(ctx, q,
 		env.ID, env.UserID, env.TenantID, string(env.Status), env.ContainerID,
 		env.CreatedAt.Unix(), env.LastUsedAt.Unix(), env.ExpiresAt.Unix(),
 		env.Spec.Image, env.Spec.CPU, env.Spec.MemoryMB, env.Spec.DiskMB,
@@ -345,6 +414,12 @@ func (s *SQLStore) Delete(ctx context.Context, id, userID string) error {
 	return nil
 }
 
+func (s *SQLStore) CountRunning(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM environments WHERE status = ?`), domain.StatusRunning).Scan(&n)
+	return n, err
+}
+
 // List returns environments. If userID is non-empty, only that user's environments are returned.
 func (s *SQLStore) List(ctx context.Context, userID string) ([]*domain.Environment, error) {
 	var (
@@ -381,6 +456,12 @@ func (s *SQLStore) ListByTenant(ctx context.Context, tenantID string) ([]*domain
 	return scanEnvs(rows)
 }
 
+func (s *SQLStore) Touch(ctx context.Context, id, userID string) error {
+	now := time.Now().Unix()
+	_, err := s.db.ExecContext(ctx, s.rebind(`UPDATE environments SET last_used_at=? WHERE id=? AND user_id=? AND status='running' AND last_used_at < ?`), now, id, userID, now)
+	return err
+}
+
 func (s *SQLStore) ListExpired(ctx context.Context) ([]*domain.Environment, error) {
 	now := time.Now()
 	idleCutoff := now.Add(-s.idleTimeout).Unix()
@@ -397,7 +478,8 @@ func (s *SQLStore) ListExpired(ctx context.Context) ([]*domain.Environment, erro
 		return nil, err
 	}
 	defer rows.Close()
-	return scanEnvs(rows)
+	envs, err := scanEnvs(rows)
+	return s.filterIdle(envs), err
 }
 
 // --- Snapshot operations -----------------------------------------------------

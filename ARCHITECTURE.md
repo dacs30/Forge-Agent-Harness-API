@@ -430,12 +430,12 @@ Every container is hardened with the following constraints:
 │  NetworkPolicy  │────▶│   Docker Network Mode            │
 ├─────────────────┤     ├─────────────────────────────────┤
 │  "none"         │────▶│  "none" (complete isolation)     │
-│  "egress-limited"│───▶│  "bridge" (MVP, needs iptables) │
+│  "egress-limited"│───▶│  rejected (HTTP 400)             │
 │  "full"         │────▶│  "bridge" (full access)          │
 └─────────────────┘     └─────────────────────────────────┘
 ```
 
-> **Note:** `egress-limited` currently maps to `bridge` as an MVP. A production implementation would use a custom Docker network with `iptables` rules to restrict egress to specific CIDRs.
+> No outbound allowlist rules are supported. `egress-limited` is rejected before provisioning, never mapped to `bridge`.
 
 ---
 
