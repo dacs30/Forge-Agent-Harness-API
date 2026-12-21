@@ -466,7 +466,7 @@ curl -H "Authorization: Bearer your-secret-key" \
   "http://localhost:8080/v1/environments/env_a1b2c3d4/jobs/job_0123456789abcdef/logs?offset=0"
 ```
 
-See [background jobs](docs/jobs.md) for states, cancellation, log retention and limits. Build with `make build`, which embeds the job supervisor; a server built with plain `go build` cannot start jobs.
+See [background jobs](docs/jobs.md) for states, cancellation, log retention and limits. Build with `make build`, which embeds the job supervisor; a server built with plain `go build` cannot start jobs or read files from containers.
 
 ### Interactive Terminal (WebSocket)
 
@@ -670,6 +670,7 @@ installed, _ := alice.ListInstalledSkills(ctx, "env_a1b2c3d4")
 | `HAAS_MAX_LIFETIME` | `60m` | Maximum container lifetime |
 | `HAAS_DEFAULT_NETWORK_POLICY` | `none` | Default network policy |
 | `HAAS_MAX_FILE_UPLOAD_MB` | `100` | Max file upload size (MB) |
+| `HAAS_MAX_FILE_DOWNLOAD_MB` | `1024` | Max size of a file read from a container (MB) |
 | `HAAS_MAX_SKILL_MB` | `50` | Max skill archive (tar.gz) upload size (MB) |
 | `HAAS_SKILLS_DIR` | `/root/.claude/skills` | Directory inside the container where skills are installed |
 | `HAAS_JOB_MAX_CONCURRENT` | `4` | Unfinished background jobs per environment |

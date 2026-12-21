@@ -41,6 +41,9 @@ func main() {
 		runtime.GOMAXPROCS(1)
 		os.Exit(read(os.Args[1:], os.Stdout))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "cat" {
+		os.Exit(cat(os.Args[2:], os.Stdout))
+	}
 	if len(os.Args) < 2 || os.Args[1] != "run" {
 		os.Exit(2)
 	}

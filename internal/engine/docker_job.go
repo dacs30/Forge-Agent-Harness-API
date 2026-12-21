@@ -252,11 +252,10 @@ func (e *DockerEngine) runSupervisor(ctx context.Context, containerID string, li
 		if err != nil {
 			return nil, 0, err
 		}
-		if exec.Pid != 0 && exec.ExitCode != 126 && exec.ExitCode != 127 {
+		if exec.Pid != 0 && !supervisorDamaged(exec.ExitCode) {
 			return out, exec.ExitCode, nil
 		}
-		// 126 and 127: the workload deleted or damaged the supervisor.
-		if attempt > 0 || exec.ExitCode != 126 && exec.ExitCode != 127 {
+		if attempt > 0 || !supervisorDamaged(exec.ExitCode) {
 			return nil, 0, errors.New("supervisor could not start; the container may be at its process limit")
 		}
 		if err := e.installSupervisor(ctx, containerID, ""); err != nil {
@@ -264,6 +263,11 @@ func (e *DockerEngine) runSupervisor(ctx context.Context, containerID string, li
 		}
 	}
 }
+
+// supervisorDamaged recognizes Docker's exit codes for a binary that is missing
+// (127), not executable (126) or not a program (255). The supervisor's own
+// subcommands never return these.
+func supervisorDamaged(code int) bool { return code == 126 || code == 127 || code == 255 }
 
 func (e *DockerEngine) whyNoExec(ctx context.Context, containerID string, cause error) error {
 	info, err := e.client.ContainerInspect(ctx, containerID)

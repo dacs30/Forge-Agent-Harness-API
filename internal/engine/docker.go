@@ -436,35 +436,6 @@ func parseLSOutput(basePath, output string) []domain.FileInfo {
 	return files
 }
 
-func (e *DockerEngine) ReadFile(ctx context.Context, containerID string, path string) (io.ReadCloser, error) {
-	reader, _, err := e.client.CopyFromContainer(ctx, containerID, path)
-	if err != nil {
-		return nil, fmt.Errorf("copy from container: %w", err)
-	}
-
-	// CopyFromContainer returns a tar stream. Extract the single file.
-	tr := tar.NewReader(reader)
-	_, err = tr.Next()
-	if err != nil {
-		reader.Close()
-		return nil, fmt.Errorf("reading tar header: %w", err)
-	}
-
-	return &tarFileReader{
-		Reader: tr,
-		closer: reader,
-	}, nil
-}
-
-type tarFileReader struct {
-	io.Reader
-	closer io.Closer
-}
-
-func (t *tarFileReader) Close() error {
-	return t.closer.Close()
-}
-
 func (e *DockerEngine) WriteFile(ctx context.Context, containerID string, path string, content io.Reader) error {
 	// Build a tar archive with the single file
 	var buf bytes.Buffer

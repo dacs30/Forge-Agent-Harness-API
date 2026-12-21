@@ -19,6 +19,7 @@ import (
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
+	"haas/internal/supervisor"
 )
 
 var (
@@ -146,7 +147,10 @@ func (s *SkillService) ListInstalledSkills(ctx context.Context, envID, userID st
 			continue
 		}
 		dir := path.Join(s.skillsDir, entry.Name)
-		manifest, err := s.engine.ReadFile(ctx, env.ContainerID, path.Join(dir, skillManifest))
+		manifest, err := s.engine.ReadFile(ctx, env.ContainerID, path.Join(dir, skillManifest), s.maxArchiveBytes)
+		if errors.Is(err, supervisor.ErrUnavailable) {
+			return nil, err // do not report that nothing is installed
+		}
 		if err != nil {
 			continue // directory without a SKILL.md is not a skill
 		}

@@ -21,6 +21,7 @@ type Config struct {
 	MaxLifetime          time.Duration
 	DefaultNetworkPolicy string
 	MaxFileUploadMB      int64
+	MaxFileDownloadMB    int64 // largest file that can be read from a container
 	MaxSkillMB           int64  // max size of an uploaded skill archive (tar.gz), in MB
 	SkillsDir            string // directory inside the container where skills are installed
 	APIKeys              []string
@@ -76,6 +77,7 @@ func Load() *Config {
 		MaxLifetime:          envOrDefaultDuration("HAAS_MAX_LIFETIME", 60*time.Minute),
 		DefaultNetworkPolicy: envOrDefault("HAAS_DEFAULT_NETWORK_POLICY", "none"),
 		MaxFileUploadMB:      envOrDefaultInt("HAAS_MAX_FILE_UPLOAD_MB", 100),
+		MaxFileDownloadMB:    envOrDefaultInt("HAAS_MAX_FILE_DOWNLOAD_MB", 1024),
 		MaxSkillMB:           envOrDefaultInt("HAAS_MAX_SKILL_MB", 50),
 		SkillsDir:            envOrDefault("HAAS_SKILLS_DIR", "/root/.claude/skills"),
 		APIKeys:              envOrDefaultStringSlice("HAAS_API_KEYS", nil),
