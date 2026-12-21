@@ -32,8 +32,15 @@ func Tools() []ToolDefinition {
 		toolListFiles,
 		toolReadFile,
 		toolWriteFile,
+		toolRegisterSkill,
+		toolListSkills,
+		toolGetSkill,
+		toolDeleteSkill,
+		toolInstallSkill,
+		toolListInstalledSkills,
 		toolCreateSnapshot,
 		toolListSnapshots,
+		toolGetSnapshot,
 		toolRestoreSnapshot,
 		toolDeleteSnapshot,
 	}
@@ -64,10 +71,24 @@ func (c *Client) Dispatch(ctx context.Context, toolName string, rawInput json.Ra
 		return c.dispatchReadFile(ctx, rawInput)
 	case "haas_write_file":
 		return c.dispatchWriteFile(ctx, rawInput)
+	case "haas_register_skill":
+		return c.dispatchRegisterSkill(ctx, rawInput)
+	case "haas_list_skills":
+		return c.dispatchListSkills(ctx)
+	case "haas_get_skill":
+		return c.dispatchGetSkill(ctx, rawInput)
+	case "haas_delete_skill":
+		return c.dispatchDeleteSkill(ctx, rawInput)
+	case "haas_install_skill":
+		return c.dispatchInstallSkill(ctx, rawInput)
+	case "haas_list_installed_skills":
+		return c.dispatchListInstalledSkills(ctx, rawInput)
 	case "haas_create_snapshot":
 		return c.dispatchCreateSnapshot(ctx, rawInput)
 	case "haas_list_snapshots":
 		return c.dispatchListSnapshots(ctx)
+	case "haas_get_snapshot":
+		return c.dispatchGetSnapshot(ctx, rawInput)
 	case "haas_restore_snapshot":
 		return c.dispatchRestoreSnapshot(ctx, rawInput)
 	case "haas_delete_snapshot":
@@ -267,6 +288,8 @@ func (c *Client) dispatchListSnapshots(ctx context.Context) (string, error) {
 
 func (c *Client) dispatchRestoreSnapshot(ctx context.Context, raw json.RawMessage) (string, error) {
 	var input struct {
+		EnvVars map[string]string `json:"env_vars"`
+
 		SnapshotID    string  `json:"snapshot_id"`
 		CPU           float64 `json:"cpu"`
 		MemoryMB      int64   `json:"memory_mb"`
@@ -277,6 +300,7 @@ func (c *Client) dispatchRestoreSnapshot(ctx context.Context, raw json.RawMessag
 		return "", fmt.Errorf("parse input: %w", err)
 	}
 	env, err := c.RestoreSnapshot(ctx, input.SnapshotID, apitypes.CreateEnvironmentRequest{
+		EnvVars:       input.EnvVars,
 		CPU:           input.CPU,
 		MemoryMB:      input.MemoryMB,
 		DiskMB:        input.DiskMB,
@@ -329,6 +353,7 @@ var toolCreateEnvironment = ToolDefinition{
 	InputSchema: schema(map[string]prop{
 		"image":          {Type: "string", Description: "Docker image to use (e.g. 'ubuntu:22.04', 'python:3.12', 'node:20'). Omit when restoring from a snapshot."},
 		"snapshot_id":    {Type: "string", Description: "Snapshot ID to restore from. Omit when creating a fresh environment from an image."},
+		"env_vars":       {Type: "object", Description: "Environment variables to set inside the container (map of names to string values)"},
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
@@ -417,6 +442,7 @@ var toolRestoreSnapshot = ToolDefinition{
 	Description: "Create a new environment restored from a snapshot. The new environment starts with the exact filesystem state from when the snapshot was taken.",
 	InputSchema: schema(map[string]prop{
 		"snapshot_id":    {Type: "string", Description: "The snapshot ID to restore from"},
+		"env_vars":       {Type: "object", Description: "Environment variables to set inside the container (map of names to string values)"},
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},

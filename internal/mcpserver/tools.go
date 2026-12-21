@@ -271,6 +271,7 @@ func (s *Server) handleRestoreSnapshot(ctx context.Context, req mcp.CallToolRequ
 
 	createReq := apitypes.CreateEnvironmentRequest{
 		SnapshotID:    snapID,
+		EnvVars:       envVarsArg(req),
 		CPU:           req.GetFloat("cpu", 0),
 		MemoryMB:      int64(req.GetFloat("memory_mb", 0)),
 		DiskMB:        int64(req.GetFloat("disk_mb", 0)),
