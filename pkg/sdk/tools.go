@@ -32,8 +32,15 @@ func Tools() []ToolDefinition {
 		toolListFiles,
 		toolReadFile,
 		toolWriteFile,
+		toolRegisterSkill,
+		toolListSkills,
+		toolGetSkill,
+		toolDeleteSkill,
+		toolInstallSkill,
+		toolListInstalledSkills,
 		toolCreateSnapshot,
 		toolListSnapshots,
+		toolGetSnapshot,
 		toolRestoreSnapshot,
 		toolDeleteSnapshot,
 		toolStartJob,
@@ -69,10 +76,24 @@ func (c *Client) Dispatch(ctx context.Context, toolName string, rawInput json.Ra
 		return c.dispatchReadFile(ctx, rawInput)
 	case "haas_write_file":
 		return c.dispatchWriteFile(ctx, rawInput)
+	case "haas_register_skill":
+		return c.dispatchRegisterSkill(ctx, rawInput)
+	case "haas_list_skills":
+		return c.dispatchListSkills(ctx)
+	case "haas_get_skill":
+		return c.dispatchGetSkill(ctx, rawInput)
+	case "haas_delete_skill":
+		return c.dispatchDeleteSkill(ctx, rawInput)
+	case "haas_install_skill":
+		return c.dispatchInstallSkill(ctx, rawInput)
+	case "haas_list_installed_skills":
+		return c.dispatchListInstalledSkills(ctx, rawInput)
 	case "haas_create_snapshot":
 		return c.dispatchCreateSnapshot(ctx, rawInput)
 	case "haas_list_snapshots":
 		return c.dispatchListSnapshots(ctx)
+	case "haas_get_snapshot":
+		return c.dispatchGetSnapshot(ctx, rawInput)
 	case "haas_restore_snapshot":
 		return c.dispatchRestoreSnapshot(ctx, rawInput)
 	case "haas_delete_snapshot":
@@ -103,7 +124,25 @@ func (c *Client) dispatchCreateEnvironment(ctx context.Context, raw json.RawMess
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Environment created.\nID: %s\nStatus: %s\nImage: %s", env.ID, env.Status, env.Image), nil
+	return fmt.Sprintf("Environment created.\nID: %s\nStatus: %s\nImage: %s", env.ID, env.Status, env.Image) +
+		formatSkillFailures(env.SkillFailures), nil
+}
+
+// formatSkillFailures renders skills that were not installed, or "" if none.
+func formatSkillFailures(failures []apitypes.SkillFailure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\nSkills not installed:")
+	for _, f := range failures {
+		sb.WriteString("\n- ")
+		if f.Name != "" {
+			sb.WriteString(f.Name + ": ")
+		}
+		sb.WriteString(f.Reason)
+	}
+	return sb.String()
 }
 
 func (c *Client) dispatchListEnvironments(ctx context.Context) (string, error) {
@@ -282,26 +321,30 @@ func (c *Client) dispatchListSnapshots(ctx context.Context) (string, error) {
 
 func (c *Client) dispatchRestoreSnapshot(ctx context.Context, raw json.RawMessage) (string, error) {
 	var input struct {
-		SnapshotID    string  `json:"snapshot_id"`
-		CPU           float64 `json:"cpu"`
-		MemoryMB      int64   `json:"memory_mb"`
-		DiskMB        int64   `json:"disk_mb"`
-		NetworkPolicy string  `json:"network_policy"`
+		SnapshotID    string            `json:"snapshot_id"`
+		CPU           float64           `json:"cpu"`
+		MemoryMB      int64             `json:"memory_mb"`
+		DiskMB        int64             `json:"disk_mb"`
+		NetworkPolicy string            `json:"network_policy"`
+		Skills        []string          `json:"skills"`
+		EnvVars       map[string]string `json:"env_vars"`
 	}
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
 	}
 	env, err := c.RestoreSnapshot(ctx, input.SnapshotID, apitypes.CreateEnvironmentRequest{
+		EnvVars:       input.EnvVars,
 		CPU:           input.CPU,
 		MemoryMB:      input.MemoryMB,
 		DiskMB:        input.DiskMB,
 		NetworkPolicy: input.NetworkPolicy,
+		Skills:        input.Skills,
 	})
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Environment restored from snapshot.\nID: %s\nStatus: %s\nImage: %s",
-		env.ID, env.Status, env.Image), nil
+		env.ID, env.Status, env.Image) + formatSkillFailures(env.SkillFailures), nil
 }
 
 func (c *Client) dispatchDeleteSnapshot(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -323,6 +366,14 @@ func (c *Client) dispatchDeleteSnapshot(ctx context.Context, raw json.RawMessage
 type prop struct {
 	Type        string `json:"type"`
 	Description string `json:"description,omitempty"`
+	Items       *prop  `json:"items,omitempty"`
+}
+
+// skillsProp selects registered skills on the create and restore tools.
+var skillsProp = prop{
+	Type:        "array",
+	Description: "Names of registered skills to install. Omit to install all registered skills; pass an empty array to install none.",
+	Items:       &prop{Type: "string"},
 }
 
 // schema builds a JSON Schema object from a property map and optional required fields.
@@ -344,10 +395,12 @@ var toolCreateEnvironment = ToolDefinition{
 	InputSchema: schema(map[string]prop{
 		"image":          {Type: "string", Description: "Docker image to use (e.g. 'ubuntu:22.04', 'python:3.12', 'node:20'). Omit when restoring from a snapshot."},
 		"snapshot_id":    {Type: "string", Description: "Snapshot ID to restore from. Omit when creating a fresh environment from an image."},
+		"env_vars":       {Type: "object", Description: "Environment variables to set inside the container (map of names to string values)"},
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
 		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
+		"skills":         skillsProp,
 	}),
 }
 
@@ -432,10 +485,12 @@ var toolRestoreSnapshot = ToolDefinition{
 	Description: "Create a new environment restored from a snapshot. The new environment starts with the exact filesystem state from when the snapshot was taken.",
 	InputSchema: schema(map[string]prop{
 		"snapshot_id":    {Type: "string", Description: "The snapshot ID to restore from"},
+		"env_vars":       {Type: "object", Description: "Environment variables to set inside the container (map of names to string values)"},
 		"cpu":            {Type: "number", Description: "CPU cores to allocate (0.1–4.0, default 1.0)"},
 		"memory_mb":      {Type: "number", Description: "Memory in MB (128–8192, default 2048)"},
 		"disk_mb":        {Type: "number", Description: "Disk space in MB (default 4096)"},
 		"network_policy": {Type: "string", Description: "Network access: 'none' (isolated) or 'full' (default: 'none')"},
+		"skills":         skillsProp,
 	}, "snapshot_id"),
 }
 

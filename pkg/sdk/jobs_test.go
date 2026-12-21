@@ -38,7 +38,6 @@ func TestJobTools(t *testing.T) {
 		{"haas_start_job", `{"environment_id":"e","command":"make 2>&1","timeout_seconds":5}`, `POST /v1/environments/e/jobs {"command":["sh","-c","make 2\u003e\u00261"],"timeout_seconds":5}`, "job_1"},
 		{"haas_list_jobs", `{"environment_id":"e"}`, "GET /v1/environments/e/jobs ", "job_1"},
 		{"haas_get_job", `{"environment_id":"e","job_id":"j"}`, "GET /v1/environments/e/jobs/j ", `"exit_code": 0`},
-		{"haas_get_job", `{"environment_id":"e","job_id":"../../x"}`, "GET /v1/environments/e/jobs/..%2F..%2Fx ", "job_1"},
 		{"haas_get_job_logs", `{"environment_id":"e","job_id":"j","stream":"stderr","offset":7,"limit":9}`, "GET /v1/environments/e/jobs/j/logs?limit=9&offset=7&stream=stderr ", "<ok>"},
 		{"haas_cancel_job", `{"environment_id":"e","job_id":"j"}`, "POST /v1/environments/e/jobs/j/cancel ", "running"},
 	} {
@@ -46,5 +45,28 @@ func TestJobTools(t *testing.T) {
 		if err != nil || got != tc.request || !strings.Contains(out, tc.result) {
 			t.Errorf("%s: sent %q, returned %q, %v", tc.tool, got, out, err)
 		}
+	}
+	// The tools reject such IDs; the client methods escape them.
+	if _, err := c.GetJob(t.Context(), "e", "../../x"); err != nil || got != "GET /v1/environments/e/jobs/..%2F..%2Fx " {
+		t.Errorf("GetJob sent %q, %v", got, err)
+	}
+}
+
+func TestJobToolsRejectBadArguments(t *testing.T) {
+	client := New("http://127.0.0.1:0", "key") // no request may be sent
+	for input, want := range map[string]string{
+		`{"job_id":"job_1"}`:                                    "environment_id is required",
+		`{"environment_id":"../tenant","job_id":"job_1"}`:       "invalid environment_id",
+		`{"environment_id":"env_1"}`:                            "job_id is required",
+		`{"environment_id":"env_1","job_id":"../../snapshots"}`: "invalid job_id",
+	} {
+		for _, tool := range []string{"haas_get_job", "haas_get_job_logs", "haas_cancel_job"} {
+			if _, err := client.Dispatch(t.Context(), tool, json.RawMessage(input)); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s %s: got %v, want %q", tool, input, err, want)
+			}
+		}
+	}
+	if _, err := client.Dispatch(t.Context(), "haas_start_job", json.RawMessage(`{"environment_id":"env_1"}`)); err == nil || err.Error() != "command is required" {
+		t.Errorf("start without command: %v", err)
 	}
 }

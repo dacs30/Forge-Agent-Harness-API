@@ -97,6 +97,13 @@ type jobInput struct {
 	JobID         string `json:"job_id"`
 }
 
+func (in jobInput) check() error {
+	if err := checkID("environment_id", in.EnvironmentID); err != nil {
+		return err
+	}
+	return checkID("job_id", in.JobID)
+}
+
 // jobResult formats a response for the model.
 func jobResult[T any](v T, err error) (string, error) {
 	if err != nil {
@@ -120,6 +127,12 @@ func (c *Client) dispatchStartJob(ctx context.Context, raw json.RawMessage) (str
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
 	}
+	if err := checkID("environment_id", input.EnvironmentID); err != nil {
+		return "", err
+	}
+	if input.Command == "" {
+		return "", fmt.Errorf("command is required")
+	}
 	return jobResult(c.StartJob(ctx, input.EnvironmentID, apitypes.StartJobRequest{
 		Command:        []string{"sh", "-c", input.Command},
 		WorkingDir:     input.WorkingDir,
@@ -132,6 +145,9 @@ func (c *Client) dispatchListJobs(ctx context.Context, raw json.RawMessage) (str
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
 	}
+	if err := checkID("environment_id", input.EnvironmentID); err != nil {
+		return "", err
+	}
 	return jobResult(c.ListJobs(ctx, input.EnvironmentID))
 }
 
@@ -139,6 +155,9 @@ func (c *Client) dispatchGetJob(ctx context.Context, raw json.RawMessage) (strin
 	var input jobInput
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
+	}
+	if err := input.check(); err != nil {
+		return "", err
 	}
 	return jobResult(c.GetJob(ctx, input.EnvironmentID, input.JobID))
 }
@@ -153,6 +172,9 @@ func (c *Client) dispatchGetJobLogs(ctx context.Context, raw json.RawMessage) (s
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
 	}
+	if err := input.check(); err != nil {
+		return "", err
+	}
 	return jobResult(c.GetJobLogs(ctx, input.EnvironmentID, input.JobID, apitypes.JobLogsOptions{
 		Stream: input.Stream, Offset: input.Offset, Limit: input.Limit,
 	}))
@@ -162,6 +184,9 @@ func (c *Client) dispatchCancelJob(ctx context.Context, raw json.RawMessage) (st
 	var input jobInput
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("parse input: %w", err)
+	}
+	if err := input.check(); err != nil {
+		return "", err
 	}
 	return jobResult(c.CancelJob(ctx, input.EnvironmentID, input.JobID))
 }

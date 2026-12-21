@@ -66,7 +66,7 @@ graph TD
 
     subgraph MCP["MCP Server (internal/mcpserver)"]
         MCPSrv["MCP Server<br/>Streamable HTTP"]
-        Tools["Tool Handlers<br/>20 haas_* tools"]
+        Tools["Tool Handlers<br/>27 haas_* tools"]
         Resources["Resource Handlers<br/>haas://environments"]
         MCPClient["HaaS HTTP Client"]
         MCPSrv --> Tools
@@ -216,7 +216,7 @@ See the [API Reference](#api-reference) below.
 
 ### Option 2 — MCP Server
 
-The MCP server starts automatically alongside the REST API on `:8091`. It exposes all HaaS operations as MCP tools that AI models can call natively.
+The MCP server starts automatically alongside the REST API on `:8091`. It exposes HaaS operations as MCP tools that AI models can call natively. [docs/parity.md](docs/parity.md) maps every REST operation to its MCP tool, Go client method and Go dispatcher tool, and explains the intentional gaps.
 
 **Tools exposed:**
 
@@ -235,15 +235,22 @@ The MCP server starts automatically alongside the REST API on `:8091`. It expose
 | `haas_list_files` | List files at a path |
 | `haas_read_file` | Read a file |
 | `haas_write_file` | Write a file |
+| `haas_register_skill` | Register (or replace) a skill in the current user's library from a map of file paths to text contents |
+| `haas_list_skills` | List skills in the current user's library |
+| `haas_get_skill` | Get a registered skill's metadata |
+| `haas_delete_skill` | Delete a skill from the library |
+| `haas_install_skill` | Install a skill directly into one running environment |
 | `haas_list_installed_skills` | List Agent Skills installed in a container (name + description from SKILL.md) |
 | `haas_create_snapshot` | Save the container filesystem as a snapshot |
 | `haas_list_snapshots` | List saved snapshots for the current user |
+| `haas_get_snapshot` | Get snapshot details |
 | `haas_restore_snapshot` | Create a new environment from a snapshot |
 | `haas_delete_snapshot` | Delete a snapshot |
 | `haas_list_tenant_environments` | List all environments across every end-user (service-owner view) |
 | `haas_list_tenant_snapshots` | List all snapshots across every end-user (service-owner view) |
+| `haas_list_tenant_skills` | List all registered skills across every end-user (service-owner view) |
 
-All tools accept an optional `user_id` parameter. When set, the operation is scoped to that end-user within the tenant (see [Multi-tenancy](#multi-tenancy) below).
+All tools except `haas_list_tenant_*` accept an optional `user_id` parameter. When set, the operation is scoped to that end-user within the tenant (see [Multi-tenancy](#multi-tenancy) below).
 
 **Resources exposed:**
 
@@ -504,7 +511,7 @@ Skills let consumers give their agents reusable capabilities. A **skill** is a d
 
 There are two ways to deliver a skill:
 
-- **Tenant/user library (auto-injected)** — register a skill once; HaaS stores it and copies all of a user's skills into every new container that user creates. Survives container reaping.
+- **Tenant/user library (auto-injected)** — register a skill once; HaaS stores it and copies all of a user's skills into every new container that user creates, unless the create request [selects specific skills](#choose-which-skills-to-install). Survives container reaping.
 - **Per-environment** — push a skill straight into one running container, without registering it in the library. Useful for one-off or task-specific skills.
 
 Skills are scoped per end-user using the same `X-Haas-User-ID` model as environments and snapshots (see [Multi-tenancy](#multi-tenancy)).
@@ -536,7 +543,42 @@ Response:
 }
 ```
 
-Registering again with the same `name` replaces the existing skill (the ID is preserved). Every environment Alice creates afterward will have the skill installed at `/root/.claude/skills/my-skill/`.
+Registering again with the same `name` replaces the existing skill (the ID is preserved). Every environment Alice creates afterward will have the skill installed at `/root/.claude/skills/my-skill/`, unless the create request selects otherwise.
+
+### Choose which skills to install
+
+`POST /v1/environments` accepts an optional `skills` list of registered skill names. It works the same way when restoring from a `snapshot_id`, and on the `haas_create_environment` and `haas_restore_snapshot` tools.
+
+| `skills` | Installed |
+|---|---|
+| omitted or `null` | every skill registered for the user (default) |
+| `[]` | none |
+| `["pdf", "csv"]` | exactly those; duplicates are ignored |
+
+```bash
+curl -X POST http://localhost:8080/v1/environments \
+  -H "Authorization: Bearer your-secret-key" \
+  -H "X-Haas-User-ID: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"image": "ubuntu:22.04", "skills": ["pdf", "csv"]}'
+```
+
+A name that is not in the user's library is rejected with `400` before a container is created or quota is used. A skill that fails to install does not fail creation; it is reported in `skill_failures`, which is omitted when everything installed:
+
+```json
+{
+  "id": "env_a1b2c3d4",
+  "status": "running",
+  "image": "ubuntu:22.04",
+  "skill_failures": [
+    { "name": "csv", "reason": "failed to install skill into container" }
+  ]
+}
+```
+
+If the library cannot be listed in the default mode, there is a single entry with a `reason` and no `name`. With an explicit selection, the same problem fails the request with `500`.
+
+`skills` only controls what is added at creation. A snapshot keeps any skills already in its filesystem, even with `"skills": []`.
 
 ### Install a skill into one running environment
 
@@ -547,6 +589,22 @@ curl -X POST "http://localhost:8080/v1/environments/env_a1b2c3d4/skills?name=adh
   --data-binary @my-skill.tar.gz
 # 204 No Content
 ```
+
+### Uploading skills from an agent
+
+The `haas_register_skill` and `haas_install_skill` tools (MCP and `sdk.Tools()`) take file contents as JSON instead of an archive, and pack the `tar.gz` themselves:
+
+```json
+{
+  "name": "my-skill",
+  "files": {
+    "SKILL.md": "---\nname: my-skill\ndescription: Greets people\n---\nRun scripts/greet.sh",
+    "scripts/greet.sh": "#!/bin/sh\necho hello"
+  }
+}
+```
+
+A top-level `SKILL.md` is required, paths are relative to the skill, and contents are text, with at most 256 files and 5 MiB in total. Files starting with `#!` are made executable. Nothing is read from the machine running the MCP server or SDK. For binary assets or larger skills, upload an archive over REST or with `RegisterSkill`.
 
 ### Discovering installed skills
 
@@ -579,6 +637,15 @@ defer f.Close()
 skill, _ := alice.RegisterSkill(ctx, "my-skill", f)   // library
 skills, _ := alice.ListSkills(ctx)
 _ = alice.DeleteSkill(ctx, skill.ID)
+
+// Install only selected skills (nil = all registered, []string{} = none):
+env, _ := alice.CreateEnvironment(ctx, apitypes.CreateEnvironmentRequest{
+    Image:  "ubuntu:22.04",
+    Skills: []string{"my-skill"},
+})
+for _, f := range env.SkillFailures {
+    log.Printf("skill %s not installed: %s", f.Name, f.Reason)
+}
 
 // Or install directly into a single environment:
 _ = alice.InstallSkillToEnvironment(ctx, "env_a1b2c3d4", "adhoc", f)
