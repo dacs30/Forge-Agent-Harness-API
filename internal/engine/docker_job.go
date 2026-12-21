@@ -313,6 +313,8 @@ func (e *DockerEngine) execBounded(ctx context.Context, containerID string, limi
 	}
 }
 
+var errOutputLimit = errors.New("output exceeds its limit")
+
 type boundedBuffer struct {
 	data  []byte
 	limit int
@@ -320,7 +322,7 @@ type boundedBuffer struct {
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
 	if len(b.data)+len(p) > b.limit {
-		return 0, errors.New("supervisor output exceeds its limit")
+		return 0, errOutputLimit
 	}
 	b.data = append(b.data, p...)
 	return len(p), nil

@@ -254,3 +254,28 @@ func TestSkillService_InstallToEnvironment_RequiresRunning(t *testing.T) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
+
+func TestSkillService_ListInstalledSkills_IsBounded(t *testing.T) {
+	mem := store.NewMemoryStore(time.Minute, time.Minute)
+	seedRunningEnv(t, mem, "env_test", "tenant", "user")
+	mock := &engine.MockEngine{
+		ListFilesFn: func(context.Context, string, string) ([]domain.FileInfo, error) {
+			entries := make([]domain.FileInfo, maxInstalledSkills+5)
+			for i := range entries {
+				entries[i] = domain.FileInfo{Name: "skill", IsDir: true}
+			}
+			return entries, nil
+		},
+		ReadFileFn: func(context.Context, string, string) (io.ReadCloser, error) {
+			// The description never ends within the part that is read.
+			return io.NopCloser(io.MultiReader(strings.NewReader("---\ndescription: "), strings.NewReader(strings.Repeat("x", 2*maxFrontmatterBytes)+"\n---\n"))), nil
+		},
+	}
+	skills, err := newTestSkillService(mem, mock).ListInstalledSkills(t.Context(), "env_test", "user")
+	if err != nil || len(skills) != maxInstalledSkills {
+		t.Fatalf("got %d skills, %v", len(skills), err)
+	}
+	if skills[0].Name != "skill" || skills[0].Description != "" {
+		t.Fatalf("oversized frontmatter was used: %d bytes", len(skills[0].Description))
+	}
+}

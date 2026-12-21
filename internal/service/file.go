@@ -63,7 +63,7 @@ func (s *FileService) ListFiles(ctx context.Context, envID, userID, rawPath stri
 	files, err := s.engine.ListFiles(ctx, env.ContainerID, path)
 	if err != nil {
 		s.logger.Error("list files failed", "error", err, "env_id", env.ID, "path", path)
-		return nil, fmt.Errorf("%w: %v", ErrListFiles, err)
+		return nil, fmt.Errorf("%w: %w", ErrListFiles, err)
 	}
 
 	s.updateLastUsed(ctx, env)

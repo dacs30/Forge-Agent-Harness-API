@@ -40,6 +40,13 @@ const skillManifest = "SKILL.md"
 // relative to its compressed size, guarding against decompression bombs.
 const skillMaxDecompressRatio = 20
 
+// A workload controls the skills directory, so listing it holds a bounded
+// amount of memory: this much of each manifest, for this many skills.
+const (
+	maxFrontmatterBytes = 64 << 10
+	maxInstalledSkills  = 1000
+)
+
 // skillNamePattern restricts skill names to a safe set so they can be used
 // directly as an install directory name without path-escape risk.
 var skillNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
@@ -141,10 +148,14 @@ func (s *SkillService) ListInstalledSkills(ctx context.Context, envID, userID st
 		return []domain.InstalledSkill{}, nil
 	}
 
-	installed := make([]domain.InstalledSkill, 0, len(entries))
+	installed := []domain.InstalledSkill{}
 	for _, entry := range entries {
 		if !entry.IsDir {
 			continue
+		}
+		if len(installed) == maxInstalledSkills {
+			s.logger.Warn("too many installed skills; listing is incomplete", "env_id", env.ID)
+			break
 		}
 		dir := path.Join(s.skillsDir, entry.Name)
 		manifest, err := s.engine.ReadFile(ctx, env.ContainerID, path.Join(dir, skillManifest), s.maxArchiveBytes)
@@ -154,7 +165,7 @@ func (s *SkillService) ListInstalledSkills(ctx context.Context, envID, userID st
 		if err != nil {
 			continue // directory without a SKILL.md is not a skill
 		}
-		data, err := io.ReadAll(io.LimitReader(manifest, s.maxArchiveBytes))
+		data, err := io.ReadAll(io.LimitReader(manifest, maxFrontmatterBytes))
 		manifest.Close()
 		if err != nil {
 			continue
