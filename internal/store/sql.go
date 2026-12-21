@@ -140,6 +140,7 @@ func (s *SQLStore) migrate() error {
 		createEnvironmentsTable,
 		createSnapshotsTable,
 		createSkillsTable(blobType),
+		createJobsTable,
 	}
 	if !s.isPG {
 		tablestmts = append([]string{"PRAGMA foreign_keys = ON"}, tablestmts...)
@@ -170,6 +171,7 @@ func (s *SQLStore) migrate() error {
 		createSnapshotsTenantIDIndex,
 		createSkillsUserIDIndex,
 		createSkillsTenantIDIndex,
+		createJobsEnvironmentIndex,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return err

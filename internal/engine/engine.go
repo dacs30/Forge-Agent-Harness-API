@@ -59,4 +59,6 @@ type Engine interface {
 
 	// DeleteSnapshotImage removes the local Docker image for a snapshot.
 	DeleteSnapshotImage(ctx context.Context, imageID string) error
+
+	JobEngine
 }

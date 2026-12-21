@@ -16,6 +16,8 @@ Enable the collector's HTTP receiver and both pipelines. Use HTTPS outside a tru
 | `haas.executions` | One counter increment per attempted HTTP or WebSocket execution, after streaming finishes or startup fails. `outcome` is `success` (zero), `nonzero`, `unknown` (no exit ID), `timeout`, `canceled`, or `error` (startup, stream or exit inspection failure). Invalid requests and failed upgrades are excluded. |
 | `haas.cleanup.failures` | Counter of failed environment removal attempts during delete, rollback or reaping, including failed expiration scans. Failed retries count again. |
 
+[Background jobs](jobs.md) add spans (`service.job.start` and `engine.job.*`) but are not counted in `haas.executions`, because they finish outside any request.
+
 To verify, create an environment, execute a command, and delete the environment. Look for the provisioning histogram, execution counter and gauge after the next interval. The cleanup counter appears on the first failure. Alert on increases in cleanup failures and track the provisioning p95 by outcome.
 
 Match the REST response `X-Trace-ID` or request log `trace_id` to the `api.request` span. Provisioning, execution and cleanup operations have nested service and engine spans. WebSocket exit inspection retains the trace after session cancellation. Background `lifecycle.reap` cycles have independent traces. Request IDs and trace IDs are never metric dimensions. Spans use route templates, status codes and bounded outcomes, not raw URLs, command arguments, working directories, output, error text, tenant/user labels or resource IDs. Configure upstream access logs to omit query strings too: WebSocket clients may supply commands in `cmd`.

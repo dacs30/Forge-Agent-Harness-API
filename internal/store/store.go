@@ -15,6 +15,8 @@ var ErrNotFound = errors.New("environment not found")
 // Passing userID="" bypasses the ownership filter — reserved for internal
 // use by the Reaper, which must operate across all tenants.
 type Store interface {
+	JobStore
+
 	// Environment operations
 	Create(ctx context.Context, env *domain.Environment) error
 	// Admit atomically checks aggregate tenant usage and inserts the reservation.

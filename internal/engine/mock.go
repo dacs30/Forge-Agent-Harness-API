@@ -22,6 +22,7 @@ type MockEngine struct {
 	ExtractArchiveFn      func(ctx context.Context, containerID, destDir string, tarStream io.Reader) error
 	SnapshotContainerFn   func(ctx context.Context, containerID, snapshotID string) (string, error)
 	DeleteSnapshotImageFn func(ctx context.Context, imageID string) error
+	MockJobs
 
 	// ExtractedArchives records destDir arguments passed to ExtractArchive, in
 	// call order, for test assertions.

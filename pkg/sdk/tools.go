@@ -36,6 +36,11 @@ func Tools() []ToolDefinition {
 		toolListSnapshots,
 		toolRestoreSnapshot,
 		toolDeleteSnapshot,
+		toolStartJob,
+		toolListJobs,
+		toolGetJob,
+		toolGetJobLogs,
+		toolCancelJob,
 	}
 }
 
@@ -72,6 +77,16 @@ func (c *Client) Dispatch(ctx context.Context, toolName string, rawInput json.Ra
 		return c.dispatchRestoreSnapshot(ctx, rawInput)
 	case "haas_delete_snapshot":
 		return c.dispatchDeleteSnapshot(ctx, rawInput)
+	case "haas_start_job":
+		return c.dispatchStartJob(ctx, rawInput)
+	case "haas_list_jobs":
+		return c.dispatchListJobs(ctx, rawInput)
+	case "haas_get_job":
+		return c.dispatchGetJob(ctx, rawInput)
+	case "haas_get_job_logs":
+		return c.dispatchGetJobLogs(ctx, rawInput)
+	case "haas_cancel_job":
+		return c.dispatchCancelJob(ctx, rawInput)
 	default:
 		return "", fmt.Errorf("unknown tool: %s", toolName)
 	}

@@ -12,7 +12,13 @@ import (
 	"haas/internal/telemetry"
 )
 
+// JobActivity reports whether an environment has unfinished background jobs.
+type JobActivity interface {
+	Active(ctx context.Context, env *domain.Environment) (bool, error)
+}
+
 type Reaper struct {
+	jobs        JobActivity
 	obs         *telemetry.Instruments
 	store       store.Store
 	engine      engine.Engine
@@ -39,6 +45,13 @@ func NewReaper(s store.Store, e engine.Engine, l *slog.Logger, idleTimeout, maxL
 // WithTelemetry configures the reaper before Start.
 func (r *Reaper) WithTelemetry(obs *telemetry.Instruments) *Reaper {
 	r.obs = obs
+	return r
+}
+
+// WithJobs keeps environments with unfinished jobs from being reaped as idle.
+// Configure it before Start.
+func (r *Reaper) WithJobs(jobs JobActivity) *Reaper {
+	r.jobs = jobs
 	return r
 }
 
@@ -110,6 +123,9 @@ func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) boo
 	if env.ContainerID != candidate.ContainerID || env.Status != candidate.Status || (time.Now().Before(env.ExpiresAt) && time.Since(env.LastUsedAt) <= r.idleTimeout) {
 		return false
 	}
+	if r.jobs != nil && env.Status == domain.StatusRunning && time.Now().Before(env.ExpiresAt) && r.keepForJobs(ctx, env) {
+		return false
+	}
 	r.logger.Info("reaping expired environment",
 		"env_id", env.ID,
 		"last_used", env.LastUsedAt,
@@ -130,4 +146,23 @@ func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) boo
 		return false
 	}
 	return true
+}
+
+// keepForJobs runs with the expiry claimed, so no job can start meanwhile.
+func (r *Reaper) keepForJobs(ctx context.Context, env *domain.Environment) bool {
+	active, err := r.jobs.Active(ctx, env)
+	if err != nil {
+		// Maximum lifetime still bounds an environment that cannot be checked.
+		r.logger.Warn("cannot check jobs of idle environment; keeping it", "error", err, "env_id", env.ID)
+		return true
+	}
+	if active {
+		if err := r.store.Touch(ctx, env.ID, env.UserID); err != nil {
+			r.logger.Warn("failed to record job activity", "error", err, "env_id", env.ID)
+		}
+		return true
+	}
+	// Observing that a job finished counts as use and restarts the idle period.
+	latest, err := r.store.Get(ctx, env.ID, env.UserID)
+	return err != nil || time.Since(latest.LastUsedAt) <= r.idleTimeout
 }

@@ -95,6 +95,28 @@ for scanner.Scan() {
 }
 ```
 
+#### Background jobs
+
+```go
+// Start a command that outlives this request. See docs/jobs.md.
+job, err := client.StartJob(ctx, envID, apitypes.StartJobRequest{
+    Command:        []string{"python", "train.py"},
+    TimeoutSeconds: 1800, // default: no limit
+})
+
+// Poll until it is finished.
+for err == nil && !job.Finished() {
+    time.Sleep(time.Second)
+    job, err = client.GetJob(ctx, envID, job.ID)
+}
+
+// Read output. Continue from NextOffset until EOF.
+logs, err := client.GetJobLogs(ctx, envID, job.ID, apitypes.JobLogsOptions{Stream: "stdout"})
+
+jobs, err := client.ListJobs(ctx, envID)
+job, err = client.CancelJob(ctx, envID, job.ID) // asynchronous
+```
+
 #### Files
 
 ```go
@@ -232,6 +254,11 @@ func mustMarshal(v any) any {
 | `haas_get_environment` | Get environment details |
 | `haas_destroy_environment` | Destroy an environment |
 | `haas_exec` | Run a shell command, returns stdout/stderr/exit code |
+| `haas_start_job` | Start a background job |
+| `haas_list_jobs` | List background jobs |
+| `haas_get_job` | Get a job's state and exit code |
+| `haas_get_job_logs` | Read a job's output |
+| `haas_cancel_job` | Cancel a job |
 | `haas_list_files` | List files at a path |
 | `haas_read_file` | Read a file |
 | `haas_write_file` | Write a file |

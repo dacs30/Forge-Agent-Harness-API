@@ -1,0 +1,2 @@
+`make supervisor` writes haas-job-linux-{amd64,arm64} here for embedding.
+This file keeps the directory present so the server compiles without them.
