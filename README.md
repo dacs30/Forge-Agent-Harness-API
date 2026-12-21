@@ -484,7 +484,7 @@ Skills let consumers give their agents reusable capabilities. A **skill** is a d
 
 There are two ways to deliver a skill:
 
-- **Tenant/user library (auto-injected)** — register a skill once; HaaS stores it and copies all of a user's skills into every new container that user creates. Survives container reaping.
+- **Tenant/user library (auto-injected)** — register a skill once; HaaS stores it and copies all of a user's skills into every new container that user creates, unless the create request [selects specific skills](#choose-which-skills-to-install). Survives container reaping.
 - **Per-environment** — push a skill straight into one running container, without registering it in the library. Useful for one-off or task-specific skills.
 
 Skills are scoped per end-user using the same `X-Haas-User-ID` model as environments and snapshots (see [Multi-tenancy](#multi-tenancy)).
@@ -516,7 +516,42 @@ Response:
 }
 ```
 
-Registering again with the same `name` replaces the existing skill (the ID is preserved). Every environment Alice creates afterward will have the skill installed at `/root/.claude/skills/my-skill/`.
+Registering again with the same `name` replaces the existing skill (the ID is preserved). Every environment Alice creates afterward will have the skill installed at `/root/.claude/skills/my-skill/`, unless the create request selects otherwise.
+
+### Choose which skills to install
+
+`POST /v1/environments` accepts an optional `skills` list of registered skill names. It works the same way when restoring from a `snapshot_id`, and on the `haas_create_environment` and `haas_restore_snapshot` tools.
+
+| `skills` | Installed |
+|---|---|
+| omitted or `null` | every skill registered for the user (default) |
+| `[]` | none |
+| `["pdf", "csv"]` | exactly those; duplicates are ignored |
+
+```bash
+curl -X POST http://localhost:8080/v1/environments \
+  -H "Authorization: Bearer your-secret-key" \
+  -H "X-Haas-User-ID: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"image": "ubuntu:22.04", "skills": ["pdf", "csv"]}'
+```
+
+A name that is not in the user's library is rejected with `400` before a container is created or quota is used. A skill that fails to install does not fail creation; it is reported in `skill_failures`, which is omitted when everything installed:
+
+```json
+{
+  "id": "env_a1b2c3d4",
+  "status": "running",
+  "image": "ubuntu:22.04",
+  "skill_failures": [
+    { "name": "csv", "reason": "failed to install skill into container" }
+  ]
+}
+```
+
+If the library cannot be listed in the default mode, there is a single entry with a `reason` and no `name`. With an explicit selection, the same problem fails the request with `500`.
+
+`skills` only controls what is added at creation. A snapshot keeps any skills already in its filesystem, even with `"skills": []`.
 
 ### Install a skill into one running environment
 
@@ -575,6 +610,15 @@ defer f.Close()
 skill, _ := alice.RegisterSkill(ctx, "my-skill", f)   // library
 skills, _ := alice.ListSkills(ctx)
 _ = alice.DeleteSkill(ctx, skill.ID)
+
+// Install only selected skills (nil = all registered, []string{} = none):
+env, _ := alice.CreateEnvironment(ctx, apitypes.CreateEnvironmentRequest{
+    Image:  "ubuntu:22.04",
+    Skills: []string{"my-skill"},
+})
+for _, f := range env.SkillFailures {
+    log.Printf("skill %s not installed: %s", f.Name, f.Reason)
+}
 
 // Or install directly into a single environment:
 _ = alice.InstallSkillToEnvironment(ctx, "env_a1b2c3d4", "adhoc", f)

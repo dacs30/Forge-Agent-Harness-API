@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"haas/internal/auth"
+	"haas/internal/domain"
 	"haas/internal/service"
 	"haas/internal/store"
 )
@@ -27,12 +28,14 @@ type CreateEnvironmentRequest struct {
 	NetworkPolicy string            `json:"network_policy"`
 	EnvVars       map[string]string `json:"env_vars"`
 	SnapshotID    string            `json:"snapshot_id"`
+	Skills        []string          `json:"skills"` // nil (omitted or null) means all, [] means none
 }
 
 type CreateEnvironmentResponse struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Image  string `json:"image"`
+	ID            string                `json:"id"`
+	Status        string                `json:"status"`
+	Image         string                `json:"image"`
+	SkillFailures []domain.SkillFailure `json:"skill_failures,omitempty"`
 }
 
 func (h *EnvironmentHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +56,7 @@ func (h *EnvironmentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		NetworkPolicy: req.NetworkPolicy,
 		EnvVars:       req.EnvVars,
 		SnapshotID:    req.SnapshotID,
+		Skills:        req.Skills,
 	})
 	if err != nil {
 		writeCreateEnvironmentError(w, err)
@@ -60,9 +64,10 @@ func (h *EnvironmentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, CreateEnvironmentResponse{
-		ID:     env.ID,
-		Status: string(env.Status),
-		Image:  env.Spec.Image,
+		ID:            env.ID,
+		Status:        string(env.Status),
+		Image:         env.Spec.Image,
+		SkillFailures: env.SkillFailures,
 	})
 }
 
@@ -129,6 +134,10 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, service.ErrInvalidMemory.Error())
 	case errors.Is(err, service.ErrInvalidNetwork):
 		writeError(w, http.StatusBadRequest, service.ErrInvalidNetwork.Error())
+	case errors.Is(err, service.ErrUnknownSkills):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrListSkills):
+		writeError(w, http.StatusInternalServerError, service.ErrListSkills.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "snapshot not found")
 	case errors.Is(err, service.ErrGetSnapshot):
