@@ -33,6 +33,7 @@ var (
 	ErrEnvironmentCreating = errors.New("environment is being created; retry destroy after startup")
 	ErrDeleteEnvironment   = errors.New("failed to delete environment")
 	ErrGetSnapshot         = errors.New("failed to get snapshot")
+	ErrUnknownSkills       = errors.New("unknown skills")
 )
 
 type ImageNotAllowedError struct {
@@ -45,6 +46,20 @@ func (e ImageNotAllowedError) Error() string {
 
 func (e ImageNotAllowedError) Is(target error) bool {
 	return target == ErrImageNotAllowed
+}
+
+// UnknownSkillsError lists requested skill names that are not in the caller's
+// library. It deliberately does not distinguish names owned by other users.
+type UnknownSkillsError struct {
+	Names []string
+}
+
+func (e UnknownSkillsError) Error() string {
+	return fmt.Sprintf("unknown skills: %q", e.Names)
+}
+
+func (e UnknownSkillsError) Is(target error) bool {
+	return target == ErrUnknownSkills
 }
 
 type EnvironmentService struct {
@@ -69,9 +84,19 @@ type CreateEnvironmentInput struct {
 	NetworkPolicy string
 	EnvVars       map[string]string
 	SnapshotID    string
+	// Skills names the registered skills to install: nil installs all of them,
+	// an empty non-nil slice installs none.
+	Skills []string
 }
 
-func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, userID string, input CreateEnvironmentInput) (result *domain.Environment, err error) {
+// CreateEnvironmentResult is a provisioned environment plus any skills that
+// could not be installed in it.
+type CreateEnvironmentResult struct {
+	*domain.Environment
+	SkillFailures []domain.SkillFailure
+}
+
+func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, userID string, input CreateEnvironmentInput) (result *CreateEnvironmentResult, err error) {
 	ctx, span := telemetry.Start(ctx, "service.provision")
 	defer func() { telemetry.End(span, err) }()
 	req := input
@@ -117,6 +142,14 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 	np := domain.NetworkPolicy(req.NetworkPolicy)
 	if !np.Valid() {
 		return nil, ErrInvalidNetwork
+	}
+
+	// Resolve an explicit selection before reserving quota or touching Docker.
+	var selected []*domain.Skill
+	if req.Skills != nil {
+		if selected, err = s.selectSkills(ctx, userID, req.Skills); err != nil {
+			return nil, err
+		}
 	}
 
 	now := time.Now()
@@ -170,9 +203,15 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		return nil, fmt.Errorf("%w: %v", ErrStartContainer, err)
 	}
 
-	// Install the user's registered skills. A failing skill should not block the
-	// environment from coming up, so failures are logged and skipped.
-	s.injectSkills(ctx, userID, containerID)
+	// A failing skill should not block the environment from coming up, so
+	// failures are logged and reported alongside the environment.
+	var skillFailures []domain.SkillFailure
+	if req.Skills == nil {
+		skillFailures = s.injectAllSkills(ctx, userID, containerID)
+	} else {
+		skillFailures = s.injectSkills(ctx, userID, containerID, selected)
+	}
+	result = &CreateEnvironmentResult{Environment: env, SkillFailures: skillFailures}
 
 	env.Status = domain.StatusRunning
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -181,7 +220,7 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		s.logger.Error("failed to update environment status to running", "error", err, "env_id", env.ID)
 		// Preserve best-effort status updates for deployments without quotas.
 		if s.config.TenantQuota == (domain.TenantQuota{}) {
-			return env, nil
+			return result, nil
 		}
 		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer stop()
@@ -191,30 +230,78 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		return nil, fmt.Errorf("%w: %v", ErrCreateEnvironment, err)
 	}
 
-	return env, nil
+	return result, nil
 }
 
-// injectSkills installs every skill registered for userID into the container's
-// skills directory. It is best-effort: a failure on one skill is logged and the
-// remaining skills (and the environment) proceed.
-func (s *EnvironmentService) injectSkills(ctx context.Context, userID, containerID string) {
+// selectSkills resolves names against userID's library, ignoring duplicates.
+// Any name that is not in the library fails the whole selection.
+func (s *EnvironmentService) selectSkills(ctx context.Context, userID string, names []string) ([]*domain.Skill, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	skills, err := s.store.ListSkills(ctx, userID)
+	if err != nil {
+		s.logger.Error("failed to list skills for selection", "error", err, "user_id", userID)
+		return nil, fmt.Errorf("%w: %v", ErrListSkills, err)
+	}
+	byName := make(map[string]*domain.Skill, len(skills))
+	for _, skill := range skills {
+		// ListSkills("") is unscoped, so check ownership here as well.
+		if skill.UserID == userID {
+			byName[skill.Name] = skill
+		}
+	}
+
+	var selected []*domain.Skill
+	var unknown []string
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if skill, ok := byName[name]; ok {
+			selected = append(selected, skill)
+		} else {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, UnknownSkillsError{Names: unknown}
+	}
+	return selected, nil
+}
+
+// injectAllSkills installs every skill registered for userID.
+func (s *EnvironmentService) injectAllSkills(ctx context.Context, userID, containerID string) []domain.SkillFailure {
 	skills, err := s.store.ListSkills(ctx, userID)
 	if err != nil {
 		s.logger.Error("failed to list skills for injection", "error", err, "user_id", userID)
-		return
+		return []domain.SkillFailure{{Reason: "failed to list registered skills; none were installed"}}
 	}
+	return s.injectSkills(ctx, userID, containerID, skills)
+}
+
+// injectSkills installs skills into the container's skills directory. It is
+// best-effort: a failure on one skill is logged and reported, and the remaining
+// skills (and the environment) proceed.
+func (s *EnvironmentService) injectSkills(ctx context.Context, userID, containerID string, skills []*domain.Skill) []domain.SkillFailure {
+	var failures []domain.SkillFailure
 	for _, skill := range skills {
 		archive, err := s.store.GetSkillArchive(ctx, skill.ID, userID)
 		if err != nil {
 			s.logger.Warn("failed to load skill archive, skipping", "error", err, "skill_id", skill.ID)
+			failures = append(failures, domain.SkillFailure{Name: skill.Name, Reason: "failed to load skill archive"})
 			continue
 		}
 		destDir := skill.InstallDir(s.config.SkillsDir)
 		if err := s.engine.ExtractArchive(ctx, containerID, destDir, bytes.NewReader(archive)); err != nil {
 			s.logger.Warn("failed to inject skill, skipping", "error", err, "skill_id", skill.ID, "name", skill.Name)
+			failures = append(failures, domain.SkillFailure{Name: skill.Name, Reason: "failed to install skill into container"})
 			continue
 		}
 	}
+	return failures
 }
 
 func (s *EnvironmentService) DestroyEnvironment(ctx context.Context, id, userID string) error {

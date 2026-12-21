@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -21,10 +22,54 @@ func (s *Server) scopedClient(ctx context.Context, req mcp.CallToolRequest) *haa
 	return client
 }
 
+// skillsArg reads the optional skills argument, keeping omitted/null (nil, all
+// skills) distinct from an empty array (none). Malformed values are rejected
+// rather than silently falling back to installing everything.
+func skillsArg(req mcp.CallToolRequest) ([]string, error) {
+	raw := req.GetArguments()["skills"]
+	if raw == nil {
+		return nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, errors.New("skills must be an array of skill names")
+	}
+	skills := make([]string, 0, len(items))
+	for _, item := range items {
+		name, ok := item.(string)
+		if !ok {
+			return nil, errors.New("skills must be an array of skill names")
+		}
+		skills = append(skills, name)
+	}
+	return skills, nil
+}
+
+// formatSkillFailures renders skills that were not installed, or "" if none.
+func formatSkillFailures(failures []apitypes.SkillFailure) string {
+	if len(failures) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("\nSkills not installed:")
+	for _, f := range failures {
+		sb.WriteString("\n- ")
+		if f.Name != "" {
+			sb.WriteString(f.Name + ": ")
+		}
+		sb.WriteString(f.Reason)
+	}
+	return sb.String()
+}
+
 func (s *Server) handleCreateEnvironment(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	image, err := req.RequireString("image")
 	if err != nil {
 		return mcp.NewToolResultError("image is required"), nil
+	}
+	skills, err := skillsArg(req)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
 	}
 
 	createReq := apitypes.CreateEnvironmentRequest{
@@ -33,6 +78,7 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, req mcp.CallToolRe
 		MemoryMB:      int64(req.GetFloat("memory_mb", 0)),
 		DiskMB:        int64(req.GetFloat("disk_mb", 0)),
 		NetworkPolicy: req.GetString("network_policy", ""),
+		Skills:        skills,
 	}
 
 	// env_vars is an object — use GetArguments to extract it
@@ -51,7 +97,7 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, req mcp.CallToolRe
 	return mcp.NewToolResultText(fmt.Sprintf(
 		"Environment created.\nID: %s\nStatus: %s\nImage: %s",
 		env.ID, env.Status, env.Image,
-	)), nil
+	) + formatSkillFailures(env.SkillFailures)), nil
 }
 
 func (s *Server) handleListEnvironments(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -268,6 +314,10 @@ func (s *Server) handleRestoreSnapshot(ctx context.Context, req mcp.CallToolRequ
 	if err != nil {
 		return mcp.NewToolResultError("snapshot_id is required"), nil
 	}
+	skills, err := skillsArg(req)
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
 
 	createReq := apitypes.CreateEnvironmentRequest{
 		SnapshotID:    snapID,
@@ -275,6 +325,7 @@ func (s *Server) handleRestoreSnapshot(ctx context.Context, req mcp.CallToolRequ
 		MemoryMB:      int64(req.GetFloat("memory_mb", 0)),
 		DiskMB:        int64(req.GetFloat("disk_mb", 0)),
 		NetworkPolicy: req.GetString("network_policy", ""),
+		Skills:        skills,
 	}
 
 	env, err := s.scopedClient(ctx, req).restoreSnapshot(ctx, createReq)
@@ -285,7 +336,7 @@ func (s *Server) handleRestoreSnapshot(ctx context.Context, req mcp.CallToolRequ
 	return mcp.NewToolResultText(fmt.Sprintf(
 		"Environment restored from snapshot.\nID: %s\nStatus: %s\nImage: %s",
 		env.ID, env.Status, env.Image,
-	)), nil
+	) + formatSkillFailures(env.SkillFailures)), nil
 }
 
 func (s *Server) handleListTenantEnvironments(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

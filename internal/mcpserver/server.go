@@ -152,6 +152,12 @@ func bearerAuthMiddleware(apiKeys []string, next http.Handler) http.Handler {
 	})
 }
 
+// skillsParam selects registered skills on the create and restore tools.
+var skillsParam = mcp.WithArray("skills",
+	mcp.Description("Names of registered skills to install. Omit to install all registered skills; pass an empty array to install none."),
+	mcp.WithStringItems(),
+)
+
 // userIDParam is the optional end-user scoping parameter added to every tool.
 // When set, the operation is scoped to that end-user within the tenant.
 var userIDParam = mcp.WithString("user_id",
@@ -181,6 +187,7 @@ func (s *Server) registerTools() {
 			mcp.WithObject("env_vars",
 				mcp.Description("Environment variables to set inside the container (key-value map)"),
 			),
+			skillsParam,
 			userIDParam,
 		),
 		s.handleCreateEnvironment,
@@ -345,6 +352,7 @@ func (s *Server) registerTools() {
 			mcp.WithString("network_policy",
 				mcp.Description("Network access: 'none' (isolated) or 'full' (default: 'none')"),
 			),
+			skillsParam,
 			userIDParam,
 		),
 		s.handleRestoreSnapshot,

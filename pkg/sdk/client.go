@@ -66,6 +66,8 @@ func New(baseURL, apiKey string, opts ...Option) *Client {
 }
 
 // CreateEnvironment provisions a new container and returns its ID and status.
+// A nil req.Skills installs every registered skill, []string{} installs none.
+// Skills that fail to install do not return an error; check SkillFailures.
 func (c *Client) CreateEnvironment(ctx context.Context, req apitypes.CreateEnvironmentRequest) (*apitypes.CreateEnvironmentResponse, error) {
 	resp, err := c.do(ctx, http.MethodPost, "/v1/environments", req)
 	if err != nil {
@@ -326,7 +328,7 @@ func (c *Client) DeleteSnapshot(ctx context.Context, id string) error {
 
 // RestoreSnapshot creates a new environment from a snapshot.
 // The snapshot_id field is set automatically; all other fields follow the same
-// rules as CreateEnvironment (CPU/memory/network_policy defaults apply).
+// rules as CreateEnvironment (CPU/memory/network_policy/skills defaults apply).
 func (c *Client) RestoreSnapshot(ctx context.Context, snapshotID string, req apitypes.CreateEnvironmentRequest) (*apitypes.CreateEnvironmentResponse, error) {
 	req.SnapshotID = snapshotID
 	return c.CreateEnvironment(ctx, req)

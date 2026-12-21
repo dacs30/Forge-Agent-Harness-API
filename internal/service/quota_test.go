@@ -136,7 +136,7 @@ func TestQuotaCleanup(t *testing.T) {
 		ctx := t.Context()
 		mock := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { return errors.New("busy") }}
 		svc := NewEnvironmentService(s, mock, testLogger(), quotaConfig(t, "ENVIRONMENTS", "1"))
-		create := func() (*domain.Environment, error) {
+		create := func() (*CreateEnvironmentResult, error) {
 			return svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"})
 		}
 		e, err := create()
