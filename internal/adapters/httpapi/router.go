@@ -11,15 +11,15 @@ import (
 	"haas/internal/execution"
 	"haas/internal/file"
 	"haas/internal/job"
+	"haas/internal/lifecycle"
 	"haas/internal/platform/auth"
-	"haas/internal/service"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
 )
 
 // Services are the use cases that the API exposes.
 type Services struct {
-	Lifecycle    *service.EnvironmentService // creates and destroys environments
+	Lifecycle    *lifecycle.Service // creates and destroys environments
 	Environments *environment.Service
 	Execution    *execution.Service
 	Jobs         *job.Service

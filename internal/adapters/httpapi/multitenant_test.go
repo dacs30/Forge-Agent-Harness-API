@@ -12,14 +12,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/snapshot"
-	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 const (
@@ -28,10 +28,10 @@ const (
 )
 
 // multitenantDeps wires two tenants sharing a single store/router.
-func multitenantDeps(t *testing.T) (store.Store, http.Handler, string, string) {
+func multitenantDeps(t *testing.T) (storage.Store, http.Handler, string, string) {
 	t.Helper()
 	s := memory.New(10*time.Minute, 60*time.Minute)
-	e := &engine.MockEngine{}
+	e := &testkit.Runtime{}
 	l := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Load()
 	cfg.APIKeys = []string{tenantAKey, tenantBKey}
@@ -46,13 +46,13 @@ func multitenantDeps(t *testing.T) (store.Store, http.Handler, string, string) {
 
 // seedEnv creates an environment in the store directly, owned by userID.
 // TenantID defaults to userID (the no-end-user-scoping case).
-func seedEnv(t *testing.T, s store.Store, id, userID string) {
+func seedEnv(t *testing.T, s storage.Store, id, userID string) {
 	t.Helper()
 	seedEnvWithTenant(t, s, id, userID, userID)
 }
 
 // seedEnvWithTenant creates an environment with explicit tenant and user IDs.
-func seedEnvWithTenant(t *testing.T, s store.Store, id, tenantID, userID string) {
+func seedEnvWithTenant(t *testing.T, s storage.Store, id, tenantID, userID string) {
 	t.Helper()
 	env := &environment.Environment{
 		ID:          id,
@@ -167,7 +167,7 @@ func TestWriteFile_WrongTenant(t *testing.T) {
 }
 
 // seedSnapshot creates a snapshot in the store directly, owned by userID under tenantID.
-func seedSnapshot(t *testing.T, s store.Store, id, tenantID, userID string) {
+func seedSnapshot(t *testing.T, s storage.Store, id, tenantID, userID string) {
 	t.Helper()
 	snap := &snapshot.Snapshot{
 		ID:            id,

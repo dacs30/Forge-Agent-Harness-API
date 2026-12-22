@@ -12,20 +12,20 @@ import (
 	"time"
 
 	"haas/internal/adapters/httpapi"
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
-	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 const testAPIKey = "test-key"
 
-func testDeps() (store.Store, engine.Engine, *slog.Logger, *config.Config, *auth.Manager) {
+func testDeps() (storage.Store, app.Runtime, *slog.Logger, *config.Config, *auth.Manager) {
 	s := memory.New(10*time.Minute, 60*time.Minute)
-	e := &engine.MockEngine{}
+	e := &testkit.Runtime{}
 	l := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Load()
 	cfg.APIKeys = []string{testAPIKey}

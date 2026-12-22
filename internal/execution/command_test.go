@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/execution"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
 
@@ -30,7 +29,7 @@ func (r *recorder) Exited(code int) error {
 	return nil
 }
 
-func run(t *testing.T, s store.Store, e *engine.MockEngine, req execution.Request) ([]string, error) {
+func run(t *testing.T, s storage.Store, e *testkit.Runtime, req execution.Request) ([]string, error) {
 	t.Helper()
 	envs := environment.NewService(s, testkit.Logger())
 	env, err := envs.Running(t.Context(), "env_test", "user")
@@ -50,28 +49,28 @@ func runningStore(t *testing.T) *memory.Store {
 }
 
 func TestRun_CommandRequired(t *testing.T) {
-	events, err := run(t, runningStore(t), &engine.MockEngine{}, execution.Request{})
+	events, err := run(t, runningStore(t), &testkit.Runtime{}, execution.Request{})
 	if !errors.Is(err, execution.ErrCommandRequired) || len(events) != 0 {
 		t.Fatalf("got %v and output %v", err, events)
 	}
 }
 
-type touchFailStore struct{ store.Store }
+type touchFailStore struct{ storage.Store }
 
 func (*touchFailStore) Touch(context.Context, string, string) error {
 	return errors.New("touch failed")
 }
 
 func TestRun_LastUsedUpdateFailureIsBestEffort(t *testing.T) {
-	if _, err := run(t, &touchFailStore{Store: runningStore(t)}, &engine.MockEngine{}, execution.Request{Command: []string{"echo", "hi"}}); err != nil {
+	if _, err := run(t, &touchFailStore{Store: runningStore(t)}, &testkit.Runtime{}, execution.Request{Command: []string{"echo", "hi"}}); err != nil {
 		t.Fatalf("command should succeed despite update failure: %v", err)
 	}
 }
 
 func TestRun_ReportsOutputThenExitCode(t *testing.T) {
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ExecFn: func(context.Context, string, execution.Request) (execution.Process, error) {
-			return &engine.MockProcess{Stdout: io.NopCloser(strings.NewReader("hi")), ID: "exec-test"}, nil
+			return &testkit.Process{Stdout: io.NopCloser(strings.NewReader("hi")), ID: "exec-test"}, nil
 		},
 		ExecExitCodeFn: func(_ context.Context, execID string) (int, error) {
 			if execID != "exec-test" {
@@ -93,7 +92,7 @@ func TestRun_NotDuringRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mem.ClaimExpiry(env)()
-	events, err := run(t, mem, &engine.MockEngine{}, execution.Request{Command: []string{"echo"}})
+	events, err := run(t, mem, &testkit.Runtime{}, execution.Request{Command: []string{"echo"}})
 	if !errors.Is(err, environment.ErrNotRunning) || len(events) != 0 {
 		t.Fatalf("got %v and output %v", err, events)
 	}

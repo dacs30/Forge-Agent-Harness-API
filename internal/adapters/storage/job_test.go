@@ -7,18 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/environment"
 	"haas/internal/job"
-	"haas/internal/store"
 )
 
-func jobStores(t *testing.T) map[string]store.Store {
-	return map[string]store.Store{"memory": memory.New(time.Minute, time.Hour), "sqlite": newSQLStore(t)}
+func jobStores(t *testing.T) map[string]storage.Store {
+	return map[string]storage.Store{"memory": memory.New(time.Minute, time.Hour), "sqlite": newSQLStore(t)}
 }
 
-func jobEnv(t *testing.T, s store.Store, id string, status environment.Status) {
+func jobEnv(t *testing.T, s storage.Store, id string, status environment.Status) {
 	t.Helper()
 	now := time.Now()
 	if err := s.Create(t.Context(), &environment.Environment{ID: id, UserID: "user", Status: status, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {

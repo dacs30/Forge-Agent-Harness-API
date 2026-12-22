@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/file"
 	"haas/internal/testkit"
@@ -25,7 +24,7 @@ func TestFileService_ListFiles_SanitizesPathBeforeEngineCall(t *testing.T) {
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
 	var gotPath string
-	svc := newService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		ListFilesFn: func(_ context.Context, _ string, path string) ([]file.Info, error) {
 			gotPath = path
 			return []file.Info{{Name: "passwd", Path: path}}, nil
@@ -45,7 +44,7 @@ func TestFileService_ReadFile_ReturnsSanitizedPathAndOpenReader(t *testing.T) {
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
-	svc := newService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		ReadFileFn: func(_ context.Context, _ string, path string) (io.ReadCloser, error) {
 			if path != "/tmp/example.txt" {
 				t.Fatalf("engine path: want /tmp/example.txt, got %q", path)
@@ -69,7 +68,7 @@ func TestFileService_WriteFile_ValidatesPathBeforeReadingBody(t *testing.T) {
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
-	svc := newService(mem, &engine.MockEngine{}, 1024, 1024)
+	svc := newService(mem, &testkit.Runtime{}, 1024, 1024)
 	err := svc.Write(ctx, "env_test", "user", "bad\npath", errReader{})
 	if !errors.Is(err, file.ErrInvalidPath) {
 		t.Fatalf("expected file.ErrInvalidPath before body read, got %v", err)
@@ -81,7 +80,7 @@ func TestFileService_WriteFile_BodyLimit(t *testing.T) {
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
-	svc := newService(mem, &engine.MockEngine{}, 3, 1024)
+	svc := newService(mem, &testkit.Runtime{}, 3, 1024)
 	err := svc.Write(ctx, "env_test", "user", "/tmp/file.txt", strings.NewReader("toolong"))
 	if !errors.Is(err, file.ErrReadBody) {
 		t.Fatalf("expected file.ErrReadBody, got %v", err)
@@ -112,7 +111,7 @@ func TestFileService_DoesNotReviveStoppingEnvironment(t *testing.T) {
 		}
 	}
 
-	svc := newService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		ListFilesFn: func(context.Context, string, string) ([]file.Info, error) {
 			stop()
 			return nil, nil

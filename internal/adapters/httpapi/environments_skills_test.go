@@ -11,16 +11,16 @@ import (
 	"strings"
 	"testing"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/skill"
-	"haas/internal/store"
+	"haas/internal/testkit"
 	"haas/pkg/apitypes"
 	"haas/pkg/sdk"
 )
 
 type listSkillsFailStore struct {
-	store.Store
+	storage.Store
 }
 
 func (listSkillsFailStore) ListSkills(context.Context, string) ([]*skill.Skill, error) {
@@ -37,7 +37,7 @@ func postEnvironment(router http.Handler, body string) *httptest.ResponseRecorde
 
 func TestCreateEnvironment_Skills(t *testing.T) {
 	s, _, l, cfg, mgr := testDeps()
-	e := &engine.MockEngine{ExtractArchiveFn: func(_ context.Context, _, dir string, _ io.Reader) error {
+	e := &testkit.Runtime{ExtractArchiveFn: func(_ context.Context, _, dir string, _ io.Reader) error {
 		if path.Base(dir) == "broken" {
 			return errors.New("secret docker error")
 		}

@@ -71,7 +71,7 @@ func Run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}()
 
 	services := NewServices(appStore, eng, logger, cfg)
-	reaper := lifecycle.NewReaper(appStore, eng, logger, cfg.IdleTimeout, cfg.MaxLifetime).
+	reaper := lifecycle.NewReaper(appStore, traced{eng}, logger, cfg.IdleTimeout, cfg.MaxLifetime).
 		WithTelemetry(obs).
 		WithJobs(services.Jobs)
 	go reaper.Start()

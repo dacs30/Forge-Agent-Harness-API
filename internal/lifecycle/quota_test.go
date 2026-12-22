@@ -1,4 +1,4 @@
-package service
+package lifecycle
 
 import (
 	"context"
@@ -12,17 +12,16 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/config"
 	"haas/internal/snapshot"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
 
-func quotaStores(t *testing.T, test func(*testing.T, store.Store)) {
+func quotaStores(t *testing.T, test func(*testing.T, storage.Store)) {
 	t.Helper()
 	t.Run("memory", func(t *testing.T) { test(t, memory.New(time.Hour, time.Hour)) })
 	t.Run("sqlite", func(t *testing.T) {
@@ -57,27 +56,27 @@ func quotaConfig(t *testing.T, resource, limit string) *config.Config {
 func TestQuotaConcurrent(t *testing.T) {
 	for resource, limit := range map[string]string{"ENVIRONMENTS": "3", "CPU": "0.3", "MEMORY_MB": "1536"} {
 		t.Run(resource, func(t *testing.T) {
-			quotaStores(t, func(t *testing.T, s store.Store) {
+			quotaStores(t, func(t *testing.T, s storage.Store) {
 				cfg := quotaConfig(t, resource, limit)
 				ctx := t.Context()
 				if err := s.CreateSnapshot(ctx, &snapshot.Snapshot{ID: "snap", UserID: "user", TenantID: "a", ImageID: "image"}); err != nil {
 					t.Fatal(err)
 				}
 				var calls atomic.Int32
-				mock := &engine.MockEngine{CreateContainerFn: func(_ context.Context, e *environment.Environment) (string, error) { calls.Add(1); return e.ID, nil }}
+				mock := &testkit.Runtime{CreateContainerFn: func(_ context.Context, e *environment.Environment) (string, error) { calls.Add(1); return e.ID, nil }}
 				start := make(chan struct{})
 				results := make(chan error, 16)
 				for i := range cap(results) {
 					go func() {
-						svc := NewEnvironmentService(s, mock, testkit.Logger(), cfg)
+						svc := newService(s, mock, cfg)
 						user := fmt.Sprint(i)
-						input := CreateEnvironmentInput{Image: "alpine"}
+						input := CreateRequest{Image: "alpine"}
 						if i%2 == 0 {
-							input = CreateEnvironmentInput{SnapshotID: "snap"}
+							input = CreateRequest{SnapshotID: "snap"}
 							user = "user"
 						}
 						<-start
-						_, err := svc.CreateEnvironment(ctx, "a", user, input)
+						_, err := svc.Create(ctx, "a", user, input)
 						results <- err
 					}()
 				}
@@ -94,7 +93,7 @@ func TestQuotaConcurrent(t *testing.T) {
 				if admitted != 3 || calls.Load() != 3 {
 					t.Fatalf("admitted %d; engine calls %d, want 3", admitted, calls.Load())
 				}
-				if _, err := NewEnvironmentService(s, mock, testkit.Logger(), cfg).CreateEnvironment(ctx, "b", "other", CreateEnvironmentInput{Image: "alpine"}); err != nil {
+				if _, err := newService(s, mock, cfg).Create(ctx, "b", "other", CreateRequest{Image: "alpine"}); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -103,59 +102,59 @@ func TestQuotaConcurrent(t *testing.T) {
 }
 
 func TestQuotaDuringStartup(t *testing.T) {
-	quotaStores(t, func(t *testing.T, s store.Store) {
+	quotaStores(t, func(t *testing.T, s storage.Store) {
 		ctx := t.Context()
 		cfg := quotaConfig(t, "ENVIRONMENTS", "1")
-		mock := &engine.MockEngine{}
-		svc := NewEnvironmentService(s, mock, testkit.Logger(), cfg)
+		mock := &testkit.Runtime{}
+		svc := newService(s, mock, cfg)
 		mock.CreateContainerFn = func(ctx context.Context, e *environment.Environment) (string, error) {
-			if err := svc.DestroyEnvironment(ctx, e.ID, e.UserID); err == nil {
+			if err := svc.Destroy(ctx, e.ID, e.UserID); err == nil {
 				t.Error("destroy released pending admission")
 			}
 			return "id", nil
 		}
-		if _, err := svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"}); err != nil {
+		if _, err := svc.Create(ctx, "a", "user", CreateRequest{Image: "alpine"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
 func TestQuotaCanceledRollback(t *testing.T) {
-	quotaStores(t, func(t *testing.T, s store.Store) {
+	quotaStores(t, func(t *testing.T, s storage.Store) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) { cancel(); return "", context.Canceled }}
-		svc := NewEnvironmentService(s, mock, testkit.Logger(), quotaConfig(t, "ENVIRONMENTS", "1"))
-		if _, err := svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"}); !errors.Is(err, ErrCreateContainer) {
+		mock := &testkit.Runtime{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) { cancel(); return "", context.Canceled }}
+		svc := newService(s, mock, quotaConfig(t, "ENVIRONMENTS", "1"))
+		if _, err := svc.Create(ctx, "a", "user", CreateRequest{Image: "alpine"}); !errors.Is(err, ErrCreateContainer) {
 			t.Fatal(err)
 		}
 		mock.CreateContainerFn = nil
-		if _, err := svc.CreateEnvironment(t.Context(), "a", "user", CreateEnvironmentInput{Image: "alpine"}); err != nil {
+		if _, err := svc.Create(t.Context(), "a", "user", CreateRequest{Image: "alpine"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
 func TestQuotaCleanup(t *testing.T) {
-	quotaStores(t, func(t *testing.T, s store.Store) {
+	quotaStores(t, func(t *testing.T, s storage.Store) {
 		ctx := t.Context()
-		mock := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { return errors.New("busy") }}
-		svc := NewEnvironmentService(s, mock, testkit.Logger(), quotaConfig(t, "ENVIRONMENTS", "1"))
-		create := func() (*CreateEnvironmentResult, error) {
-			return svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"})
+		mock := &testkit.Runtime{StopContainerFn: func(context.Context, string) error { return errors.New("busy") }}
+		svc := newService(s, mock, quotaConfig(t, "ENVIRONMENTS", "1"))
+		create := func() (*Created, error) {
+			return svc.Create(ctx, "a", "user", CreateRequest{Image: "alpine"})
 		}
 		e, err := create()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if svc.DestroyEnvironment(ctx, e.ID, "user") == nil {
+		if svc.Destroy(ctx, e.ID, "user") == nil {
 			t.Fatal("expected stop failure")
 		}
 		if _, err := create(); err == nil || !strings.Contains(err.Error(), "quota") {
 			t.Fatalf("pending cleanup: %v", err)
 		}
 		mock.StopContainerFn = nil
-		if err := svc.DestroyEnvironment(ctx, e.ID, "user"); err != nil {
+		if err := svc.Destroy(ctx, e.ID, "user"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := create(); err != nil {

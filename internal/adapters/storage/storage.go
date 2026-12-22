@@ -1,6 +1,5 @@
-// Package store is the union of the repositories, implemented by the memory and
-// SQL stores.
-package store
+// Package storage keeps records in memory or in a SQL database.
+package storage
 
 import (
 	"context"
@@ -11,6 +10,8 @@ import (
 	"haas/internal/snapshot"
 )
 
+// Store is the union of the repositories. Packages memory and sqlstore
+// implement it.
 type Store interface {
 	environment.Repository
 	snapshot.Repository

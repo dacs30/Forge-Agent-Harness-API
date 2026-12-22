@@ -8,12 +8,12 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/store"
 )
 
-var _ = []store.Store{(*memory.Store)(nil), (*sqlstore.Store)(nil)}
+var _ = []storage.Store{(*memory.Store)(nil), (*sqlstore.Store)(nil)}
 
 func newSQLStore(t *testing.T) *sqlstore.Store {
 	t.Helper()

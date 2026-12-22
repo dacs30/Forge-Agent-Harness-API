@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/execution"
+	"haas/internal/testkit"
 )
 
 func TestExec_EnvironmentNotFoundPrecedesInvalidJSON(t *testing.T) {
@@ -72,7 +72,7 @@ func TestExec_CommandRequired(t *testing.T) {
 
 func TestExec_StreamsWithTimeoutAndExitCode(t *testing.T) {
 	s, e, l, cfg, mgr := testDeps()
-	mock := e.(*engine.MockEngine)
+	mock := e.(*testkit.Runtime)
 	mock.ExecFn = func(ctx context.Context, _ string, req execution.Request) (execution.Process, error) {
 		if req.TimeoutSeconds != 1 {
 			t.Fatalf("timeout_seconds: want 1, got %d", req.TimeoutSeconds)
@@ -80,7 +80,7 @@ func TestExec_StreamsWithTimeoutAndExitCode(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("exec context should still be active: %v", err)
 		}
-		return &engine.MockProcess{Stdout: io.NopCloser(strings.NewReader("hello\n")), ID: "exec-timeout"}, nil
+		return &testkit.Process{Stdout: io.NopCloser(strings.NewReader("hello\n")), ID: "exec-timeout"}, nil
 	}
 	mock.ExecExitCodeFn = func(ctx context.Context, execID string) (int, error) {
 		if execID != "exec-timeout" {

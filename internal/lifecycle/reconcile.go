@@ -5,28 +5,36 @@ import (
 	"fmt"
 	"log/slog"
 
-	"haas/internal/engine"
 	"haas/internal/environment"
-	"haas/internal/store"
 )
 
-type containerInventory interface {
-	Containers(context.Context) ([]engine.ContainerInfo, error)
+// Container is a container as found at startup. Owned means that this deployment
+// created it.
+type Container struct {
+	ID, EnvID, State string
+	Owned            bool
+}
+
+type Inventory interface {
+	Containers(context.Context) ([]Container, error)
 	StopContainer(context.Context, string) error
 }
 
-// Reconcile runs exclusively before accepting requests or starting the reaper.
+// Reconcile makes records and containers agree after a restart. Any doubt is an
+// error, which stops the server rather than remove the wrong container.
+//
+// It runs exclusively before accepting requests or starting the reaper.
 // Never infer ownership from an environment row or a Docker name alone.
-func Reconcile(ctx context.Context, s store.Store, e containerInventory, sweepOrphans bool) error {
-	envs, err := s.List(ctx, "")
+func Reconcile(ctx context.Context, envRepo environment.Repository, inventory Inventory, sweepOrphans bool) error {
+	envs, err := envRepo.List(ctx, "")
 	if err != nil {
 		return fmt.Errorf("list environments: %w", err)
 	}
-	containers, err := e.Containers(ctx)
+	containers, err := inventory.Containers(ctx)
 	if err != nil {
 		return fmt.Errorf("list containers: %w", err)
 	}
-	byID := make(map[string]engine.ContainerInfo, len(containers))
+	byID := make(map[string]Container, len(containers))
 	for _, c := range containers {
 		if c.ID == "" {
 			return fmt.Errorf("empty container ID in inventory")
@@ -77,12 +85,12 @@ func Reconcile(ctx context.Context, s store.Store, e containerInventory, sweepOr
 		}
 		// An interrupted create may not have persisted its container ID or
 		// finished installing skills. Roll back rather than expose it as ready.
-		if err := e.StopContainer(ctx, c.ID); err != nil {
+		if err := inventory.StopContainer(ctx, c.ID); err != nil {
 			return fmt.Errorf("remove container %s: %w", c.ID, err)
 		}
 	}
 	for _, env := range rows {
-		if err := s.Delete(ctx, env.ID, env.UserID); err != nil {
+		if err := envRepo.Delete(ctx, env.ID, env.UserID); err != nil {
 			return fmt.Errorf("remove stale environment %s: %w", env.ID, err)
 		}
 		slog.Info("removed stale environment", "env_id", env.ID)

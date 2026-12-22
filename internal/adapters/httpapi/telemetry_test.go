@@ -10,15 +10,15 @@ import (
 	"testing"
 
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/execution"
+	"haas/internal/testkit"
 )
 
 func TestExecLogPrivacy(t *testing.T) {
 	s, e, _, cfg, mgr := testDeps()
 	user, _ := mgr.UserID(testAPIKey)
 	seedAPIFileEnv(t, s, "env_test", user)
-	e.(*engine.MockEngine).ExecFn = func(context.Context, string, execution.Request) (execution.Process, error) {
+	e.(*testkit.Runtime).ExecFn = func(context.Context, string, execution.Request) (execution.Process, error) {
 		return nil, errors.New("engine echoed PRIVATE")
 	}
 	var log bytes.Buffer

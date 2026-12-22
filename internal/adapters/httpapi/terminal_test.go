@@ -16,14 +16,14 @@ import (
 	"github.com/gorilla/websocket"
 
 	"haas/internal/adapters/httpapi"
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/execution"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
-	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 // ---------------------------------------------------------------------------
@@ -84,11 +84,11 @@ func (s *mockSession) ExecID() string { return "mock-exec-id" }
 // wsTestServer spins up an httptest.Server wired to a router that uses the
 // given session. exitCode is returned by the mock ExecExitCode.
 // The server is automatically closed when the test ends.
-func wsTestServer(t *testing.T, sess *mockSession, exitCode int) (*httptest.Server, store.Store, *auth.Manager) {
+func wsTestServer(t *testing.T, sess *mockSession, exitCode int) (*httptest.Server, storage.Store, *auth.Manager) {
 	t.Helper()
 
 	s := memory.New(10*time.Minute, 60*time.Minute)
-	e := &engine.MockEngine{}
+	e := &testkit.Runtime{}
 
 	if sess != nil {
 		e.ExecInteractiveFn = func(_ context.Context, _ string, _ execution.Request) (execution.Terminal, error) {
@@ -177,7 +177,7 @@ func drainUntilExit(t *testing.T, conn *websocket.Conn) (output string, exitData
 }
 
 // seedRunningEnv creates a running environment in the store owned by userID.
-func seedRunningEnv(t *testing.T, s store.Store, id, userID string) {
+func seedRunningEnv(t *testing.T, s storage.Store, id, userID string) {
 	t.Helper()
 	env := &environment.Environment{
 		ID:          id,
@@ -455,7 +455,7 @@ func TestExecWS_DoesNotReviveStoppingEnvironment(t *testing.T) {
 	userID := auth.New([]string{testAPIKey}).Entries()[0].UserID
 	seedRunningEnv(t, s, "env-stopping", userID)
 
-	e := &engine.MockEngine{
+	e := &testkit.Runtime{
 		ExecInteractiveFn: func(context.Context, string, execution.Request) (execution.Terminal, error) {
 			env, err := s.Get(ctx, "env-stopping", userID)
 			if err != nil {

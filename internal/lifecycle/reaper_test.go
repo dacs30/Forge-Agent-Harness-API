@@ -13,9 +13,9 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/telemetry"
+	"haas/internal/testkit"
 )
 
 func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
@@ -26,7 +26,7 @@ func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	stops := 0
-	r := NewReaper(s, &engine.MockEngine{StopContainerFn: func(context.Context, string) error { stops++; return nil }}, slog.Default(), time.Minute, time.Hour)
+	r := NewReaper(s, &testkit.Runtime{StopContainerFn: func(context.Context, string) error { stops++; return nil }}, slog.Default(), time.Minute, time.Hour)
 	release := s.BeginCommand(env.ID)
 	if r.reapOne(ctx, env) {
 		t.Fatal("active command reaped")
@@ -58,7 +58,7 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempts := 0
-	e := &engine.MockEngine{StopContainerFn: func(_ context.Context, id string) error {
+	e := &testkit.Runtime{StopContainerFn: func(_ context.Context, id string) error {
 		attempts++
 		if id != env.ContainerID {
 			t.Fatalf("unexpected container %q", id)
@@ -76,8 +76,8 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 	}
 	r.WithTelemetry(obs)
 	r.reap()
-	if _, err := s.Get(ctx, env.ID, env.UserID); err != nil {
-		t.Fatalf("lost record after failed removal: %v", err)
+	if got, err := s.Get(ctx, env.ID, env.UserID); err != nil || got.Status != environment.StatusRunning {
+		t.Fatalf("record changed after failed removal: %+v %v", got, err)
 	}
 	r.reap()
 	if _, err := s.Get(ctx, env.ID, env.UserID); err != environment.ErrNotFound || attempts != 2 {
@@ -100,7 +100,7 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 func TestReaper_ReapsExpiredEnvironments(t *testing.T) {
 	s := memory.New(1*time.Millisecond, 1*time.Millisecond)
 	stoppedContainers := make([]string, 0)
-	e := &engine.MockEngine{
+	e := &testkit.Runtime{
 		StopContainerFn: func(ctx context.Context, containerID string) error {
 			stoppedContainers = append(stoppedContainers, containerID)
 			return nil

@@ -13,17 +13,17 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/job"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
+	"haas/internal/testkit"
 )
 
 func TestJobsAPI(t *testing.T) {
 	s, eng, l, cfg, mgr := testDeps()
 	cfg.Jobs.MaxConcurrent = 1
-	e := eng.(*engine.MockEngine)
+	e := eng.(*testkit.Runtime)
 	uid, _ := mgr.UserID(testAPIKey)
 	seedEnv(t, s, "env", uid)
 	seedEnv(t, s, "other", uid)
@@ -105,7 +105,7 @@ func TestJobs_OtherTenantsGet404(t *testing.T) {
 	if err := s.CreateJob(t.Context(), &job.Job{ID: "job", EnvironmentID: "env", ExecID: "x", CreatedAt: time.Now(), Result: job.Result{State: job.Running}}); err != nil {
 		t.Fatal(err)
 	}
-	router := app.NewHandler(s, &engine.MockEngine{}, slog.Default(), cfg, mgr)
+	router := app.NewHandler(s, &testkit.Runtime{}, slog.Default(), cfg, mgr)
 	for _, r := range [][2]string{{"POST", "/jobs"}, {"GET", "/jobs"}, {"GET", "/jobs/job"}, {"GET", "/jobs/job/logs"}, {"POST", "/jobs/job/cancel"}} {
 		for key, endUser := range map[string]string{tenantAKey: "", tenantBKey: "someone-else"} {
 			req := httptest.NewRequest(r[0], "/v1/environments/env"+r[1], strings.NewReader(`{"command":["a"]}`))

@@ -6,15 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/snapshot"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
 
-func newService(s store.Store, runtime snapshot.Runtime) *snapshot.Service {
+func newService(s storage.Store, runtime snapshot.Runtime) *snapshot.Service {
 	return snapshot.NewService(environment.NewService(s, testkit.Logger()), s, runtime, testkit.Logger())
 }
 
@@ -24,7 +23,7 @@ func TestSnapshotService_CreateSnapshot_CleansUpImageOnStoreFailure(t *testing.T
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
 	var deletedImageID string
-	svc := newService(&createSnapshotFailStore{Store: mem}, &engine.MockEngine{
+	svc := newService(&createSnapshotFailStore{Store: mem}, &testkit.Runtime{
 		SnapshotContainerFn: func(context.Context, string, string) (string, error) {
 			return "image-test123", nil
 		},
@@ -56,7 +55,7 @@ func TestSnapshotService_DeleteSnapshot_IgnoresImageDeleteFailure(t *testing.T) 
 		t.Fatalf("seed snapshot: %v", err)
 	}
 
-	svc := newService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		DeleteSnapshotImageFn: func(context.Context, string) error {
 			return errors.New("image already gone")
 		},
@@ -85,7 +84,7 @@ func TestSnapshotService_CreateSnapshot_RequiresRunningEnvironment(t *testing.T)
 		t.Fatalf("seed environment: %v", err)
 	}
 
-	svc := newService(mem, &engine.MockEngine{})
+	svc := newService(mem, &testkit.Runtime{})
 
 	_, err := svc.Create(ctx, "tenant", "user", "env_stopped", "")
 	if !errors.Is(err, environment.ErrNotRunning) {
@@ -94,7 +93,7 @@ func TestSnapshotService_CreateSnapshot_RequiresRunningEnvironment(t *testing.T)
 }
 
 type createSnapshotFailStore struct {
-	store.Store
+	storage.Store
 }
 
 func (s *createSnapshotFailStore) CreateSnapshot(context.Context, *snapshot.Snapshot) error {

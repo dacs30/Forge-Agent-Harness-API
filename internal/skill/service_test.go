@@ -9,23 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/file"
 	"haas/internal/skill"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
 
-func newTestSkillService(s store.Store, e engine.Engine) *skill.Service {
+func newTestSkillService(s storage.Store, e skill.Runtime) *skill.Service {
 	return skill.NewService(environment.NewService(s, testkit.Logger()), s, e, testkit.Logger(), "/root/.claude/skills", 10<<20)
 }
 
 func TestSkillService_RegisterAndList(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
-	svc := newTestSkillService(mem, &engine.MockEngine{})
+	svc := newTestSkillService(mem, &testkit.Runtime{})
 
 	archive := testkit.SkillArchive(t, map[string]string{
 		"SKILL.md":      "# my skill",
@@ -54,7 +53,7 @@ func TestSkillService_RegisterAndList(t *testing.T) {
 
 func TestSkillService_RegisterRejectsMissingManifest(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &engine.MockEngine{})
+	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &testkit.Runtime{})
 
 	archive := testkit.SkillArchive(t, map[string]string{"readme.txt": "no manifest here"})
 	_, err := svc.Register(ctx, "tenant", "user", "bad", bytes.NewReader(archive))
@@ -65,7 +64,7 @@ func TestSkillService_RegisterRejectsMissingManifest(t *testing.T) {
 
 func TestSkillService_RegisterRejectsBadName(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &engine.MockEngine{})
+	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &testkit.Runtime{})
 	archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
 
 	for _, name := range []string{"", "../escape", "has/slash", "bad name"} {
@@ -78,7 +77,7 @@ func TestSkillService_RegisterRejectsBadName(t *testing.T) {
 
 func TestSkillService_RegisterRejectsNonGzip(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &engine.MockEngine{})
+	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &testkit.Runtime{})
 
 	_, err := svc.Register(ctx, "tenant", "user", "plain", bytes.NewReader([]byte("not a gzip")))
 	if !errors.Is(err, skill.ErrInvalidArchive) {
@@ -88,7 +87,7 @@ func TestSkillService_RegisterRejectsNonGzip(t *testing.T) {
 
 func TestSkillService_RegisterRejectsTraversalEntry(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &engine.MockEngine{})
+	svc := newTestSkillService(memory.New(time.Minute, time.Minute), &testkit.Runtime{})
 
 	archive := testkit.SkillArchive(t, map[string]string{
 		"SKILL.md":       "x",
@@ -103,7 +102,7 @@ func TestSkillService_RegisterRejectsTraversalEntry(t *testing.T) {
 func TestSkillService_UpsertReplacesByName(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(time.Minute, time.Minute)
-	svc := newTestSkillService(mem, &engine.MockEngine{})
+	svc := newTestSkillService(mem, &testkit.Runtime{})
 
 	a1 := testkit.SkillArchive(t, map[string]string{"SKILL.md": "v1"})
 	first, err := svc.Register(ctx, "tenant", "user", "dup", bytes.NewReader(a1))
@@ -131,7 +130,7 @@ func TestSkillService_InstallToEnvironment(t *testing.T) {
 	mem := memory.New(time.Minute, time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
-	mock := &engine.MockEngine{}
+	mock := &testkit.Runtime{}
 	svc := newTestSkillService(mem, mock)
 
 	archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
@@ -153,7 +152,7 @@ func TestSkillService_ListInstalledSkills(t *testing.T) {
 		"/root/.claude/skills/pdf-tools/SKILL.md": "---\nname: pdf-tools\ndescription: Work with PDF files\n---\n# body",
 		"/root/.claude/skills/no-name/SKILL.md":   "---\ndescription: nameless skill\n---\n",
 	}
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ListFilesFn: func(_ context.Context, _, path string) ([]file.Info, error) {
 			if path != "/root/.claude/skills" {
 				return nil, nil
@@ -203,7 +202,7 @@ func TestSkillService_ListInstalledSkills_EmptyWhenDirMissing(t *testing.T) {
 	mem := memory.New(time.Minute, time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ListFilesFn: func(context.Context, string, string) ([]file.Info, error) {
 			return nil, errors.New("no such directory")
 		},
@@ -223,7 +222,7 @@ func TestSkillService_InstallToEnvironment_RequiresRunning(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(time.Minute, time.Minute)
 	// not seeded => not found
-	svc := newTestSkillService(mem, &engine.MockEngine{})
+	svc := newTestSkillService(mem, &testkit.Runtime{})
 
 	archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
 	err := svc.Install(ctx, "missing", "user", "adhoc", bytes.NewReader(archive))
@@ -235,7 +234,7 @@ func TestSkillService_InstallToEnvironment_RequiresRunning(t *testing.T) {
 func TestSkillService_ListInstalledSkills_IsBounded(t *testing.T) {
 	mem := memory.New(time.Minute, time.Minute)
 	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ListFilesFn: func(context.Context, string, string) ([]file.Info, error) {
 			entries := make([]file.Info, skill.MaxInstalledSkills+5)
 			for i := range entries {
