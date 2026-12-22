@@ -1,4 +1,5 @@
-package domain
+// Package snapshot saves the filesystem of environments for later restore.
+package snapshot
 
 import "time"
 

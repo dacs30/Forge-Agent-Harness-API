@@ -8,7 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"haas/internal/domain"
-	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/service"
 	"haas/internal/store"
@@ -96,11 +96,11 @@ func (h *JobsHandler) Logs(w http.ResponseWriter, r *http.Request) {
 
 func writeJobError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
 	case errors.Is(err, store.ErrJobNotFound):
 		writeError(w, http.StatusNotFound, "job not found")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
 	case errors.Is(err, service.ErrCommandRequired):
 		writeError(w, http.StatusBadRequest, "command is required")
@@ -108,7 +108,7 @@ func writeJobError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrJobLimit):
 		writeError(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, engine.ErrHelperUnavailable):
+	case errors.Is(err, environment.ErrHelperUnavailable):
 		writeError(w, http.StatusNotImplemented, err.Error())
 	case errors.Is(err, service.ErrJobUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "job state is temporarily unavailable; retry")

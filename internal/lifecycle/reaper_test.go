@@ -13,16 +13,15 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/telemetry"
-	"haas/internal/store"
 )
 
 func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
 	ctx := t.Context()
 	s := memory.New(time.Minute, time.Hour)
-	env := &domain.Environment{ID: "active", UserID: "user", ContainerID: "live", Status: domain.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
+	env := &environment.Environment{ID: "active", UserID: "user", ContainerID: "live", Status: environment.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
 	if err := s.Create(ctx, env); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +53,7 @@ func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
 func TestReaper_RetriesFailedRemoval(t *testing.T) {
 	ctx := t.Context()
 	s := memory.New(time.Hour, time.Hour)
-	env := &domain.Environment{ID: "expired", UserID: "user", ContainerID: "container", Status: domain.StatusRunning}
+	env := &environment.Environment{ID: "expired", UserID: "user", ContainerID: "container", Status: environment.StatusRunning}
 	if err := s.Create(ctx, env); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +80,7 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 		t.Fatalf("lost record after failed removal: %v", err)
 	}
 	r.reap()
-	if _, err := s.Get(ctx, env.ID, env.UserID); err != store.ErrNotFound || attempts != 2 {
+	if _, err := s.Get(ctx, env.ID, env.UserID); err != environment.ErrNotFound || attempts != 2 {
 		t.Fatalf("expected successful retry, got %d attempts, lookup error %v", attempts, err)
 	}
 	var data metricdata.ResourceMetrics
@@ -110,9 +109,9 @@ func TestReaper_ReapsExpiredEnvironments(t *testing.T) {
 	l := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
 	// Add an expired environment
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:          "env_expired",
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container_expired",
 		CreatedAt:   time.Now().Add(-2 * time.Hour),
 		LastUsedAt:  time.Now().Add(-2 * time.Hour),
@@ -132,7 +131,7 @@ func TestReaper_ReapsExpiredEnvironments(t *testing.T) {
 
 	// Verify env was deleted from store
 	_, err := s.Get(context.Background(), "env_expired", "")
-	if err != store.ErrNotFound {
+	if err != environment.ErrNotFound {
 		t.Fatalf("expected env to be deleted from store")
 	}
 }

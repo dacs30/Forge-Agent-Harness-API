@@ -12,8 +12,8 @@ import (
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
-	"haas/internal/store"
 )
 
 type jobFixture struct {
@@ -50,7 +50,7 @@ func newJobFixture(t *testing.T, limits config.JobLimits) *jobFixture {
 		return nil
 	}
 	now := time.Now()
-	if err := f.store.Create(t.Context(), &domain.Environment{ID: "env", UserID: "user", ContainerID: "c", Status: domain.StatusRunning, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+	if err := f.store.Create(t.Context(), &environment.Environment{ID: "env", UserID: "user", ContainerID: "c", Status: environment.StatusRunning, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	f.JobService = NewJobService(f.store, f.engine, nil, &config.Config{Jobs: limits})
@@ -260,13 +260,13 @@ func TestJob_ScopeAndEnvironmentState(t *testing.T) {
 		"cancel": func(u string) error { _, err := f.Cancel(ctx, "env", u, job.ID); return err },
 		"logs":   func(u string) error { _, err := f.Logs(ctx, "env", u, job.ID, "stdout", 0, 10); return err },
 	} {
-		if err := call("stranger"); !errors.Is(err, store.ErrNotFound) {
+		if err := call("stranger"); !errors.Is(err, environment.ErrNotFound) {
 			t.Errorf("%s by another user: %v", name, err)
 		}
 	}
 	env, _ := f.store.Get(ctx, "env", "user")
 	release := f.store.ClaimExpiry(env)
-	if _, err := f.Start(ctx, "env", "user", domain.JobStartRequest{Command: []string{"c"}}); !errors.Is(err, ErrEnvironmentNotRunning) {
+	if _, err := f.Start(ctx, "env", "user", domain.JobStartRequest{Command: []string{"c"}}); !errors.Is(err, environment.ErrNotRunning) {
 		t.Fatalf("start during reaping: %v", err)
 	}
 	release()
@@ -276,7 +276,7 @@ func TestJob_ScopeAndEnvironmentState(t *testing.T) {
 		return engine.JobObservation{JobResult: domain.JobResult{State: domain.JobRunning}}, nil
 	}
 	before := len(f.specs)
-	if _, err := f.Start(ctx, "env", "user", domain.JobStartRequest{Command: []string{"c"}}); !errors.Is(err, ErrEnvironmentNotRunning) || len(f.specs) != before {
+	if _, err := f.Start(ctx, "env", "user", domain.JobStartRequest{Command: []string{"c"}}); !errors.Is(err, environment.ErrNotRunning) || len(f.specs) != before {
 		t.Fatalf("start during destroy: %v", err)
 	}
 }

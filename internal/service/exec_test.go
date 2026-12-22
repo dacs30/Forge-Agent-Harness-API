@@ -10,21 +10,23 @@ import (
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 func TestExecService_PrepareExec_NotFound(t *testing.T) {
-	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
+	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testkit.Logger())
 
 	_, err := svc.PrepareExec(context.Background(), "env_missing", "user")
-	if !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("expected store.ErrNotFound, got %v", err)
+	if !errors.Is(err, environment.ErrNotFound) {
+		t.Fatalf("expected environment.ErrNotFound, got %v", err)
 	}
 }
 
 func TestExecService_StartExec_CommandRequired(t *testing.T) {
-	target := &ExecTarget{env: &domain.Environment{ID: "env_test"}}
-	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
+	target := &ExecTarget{env: &environment.Environment{ID: "env_test"}}
+	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testkit.Logger())
 
 	_, err := svc.StartExec(context.Background(), context.Background(), target, domain.ExecRequest{})
 	if !errors.Is(err, ErrCommandRequired) {
@@ -41,12 +43,12 @@ func (*touchFailStore) Touch(context.Context, string, string) error {
 func TestExecService_StartExec_LastUsedUpdateFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
-	seedRunningEnv(t, mem, "env_test", "tenant", "user")
+	testkit.RunningEnvironment(t, mem, "env_test", "tenant", "user")
 	svc := NewExecService(&touchFailStore{Store: mem}, &engine.MockEngine{
 		ExecFn: func(context.Context, string, domain.ExecRequest) (io.ReadCloser, error) {
 			return io.NopCloser(emptyReader{}), nil
 		},
-	}, testLogger())
+	}, testkit.Logger())
 
 	target, err := svc.PrepareExec(ctx, "env_test", "user")
 	if err != nil {
@@ -67,7 +69,7 @@ func TestExecService_ExitCode(t *testing.T) {
 			}
 			return 42, nil
 		},
-	}, testLogger())
+	}, testkit.Logger())
 
 	code, ok := svc.ExitCode(context.Background(), &ExecSession{execID: "exec-test", hasExecID: true})
 	if !ok {

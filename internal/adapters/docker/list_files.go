@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"haas/internal/engine"
+	"haas/internal/file"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/pkg/stdcopy"
@@ -40,13 +40,13 @@ func (e *Engine) listOutput(ctx context.Context, containerID, path string, comma
 	stdout, stderr := &boundedBuffer{limit: maxListOutput}, &discarder{}
 	if _, err := stdcopy.StdCopy(stdout, stderr, attached.Reader); err != nil {
 		if errors.Is(err, errOutputLimit) {
-			return "", false, engine.ErrListingTooLarge
+			return "", false, file.ErrListingTooLarge
 		}
 		return "", false, fmt.Errorf("reading %s output: %w", command[0], errors.Join(ctx.Err(), err))
 	}
 	out = string(stdout.data)
 	if !listingFits(out, path) {
-		return "", false, engine.ErrListingTooLarge
+		return "", false, file.ErrListingTooLarge
 	}
 	return out, stderr.written, nil
 }

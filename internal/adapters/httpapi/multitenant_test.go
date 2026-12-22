@@ -14,10 +14,11 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
+	"haas/internal/snapshot"
 	"haas/internal/store"
 )
 
@@ -53,13 +54,13 @@ func seedEnv(t *testing.T, s store.Store, id, userID string) {
 // seedEnvWithTenant creates an environment with explicit tenant and user IDs.
 func seedEnvWithTenant(t *testing.T, s store.Store, id, tenantID, userID string) {
 	t.Helper()
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:          id,
 		TenantID:    tenantID,
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container_" + id,
-		Spec:        domain.EnvironmentSpec{Image: "alpine:latest"},
+		Spec:        environment.Spec{Image: "alpine:latest"},
 		CreatedAt:   time.Now(),
 		LastUsedAt:  time.Now(),
 		ExpiresAt:   time.Now().Add(60 * time.Minute),
@@ -168,7 +169,7 @@ func TestWriteFile_WrongTenant(t *testing.T) {
 // seedSnapshot creates a snapshot in the store directly, owned by userID under tenantID.
 func seedSnapshot(t *testing.T, s store.Store, id, tenantID, userID string) {
 	t.Helper()
-	snap := &domain.Snapshot{
+	snap := &snapshot.Snapshot{
 		ID:            id,
 		TenantID:      tenantID,
 		UserID:        userID,

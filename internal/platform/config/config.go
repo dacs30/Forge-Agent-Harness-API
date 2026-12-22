@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"haas/internal/domain"
+	"haas/internal/environment"
 )
 
 type Config struct {
-	TenantQuota          domain.TenantQuota
+	TenantQuota          environment.Quota
 	DeploymentID         string
 	ListenAddr           string
 	DockerHost           string
@@ -21,7 +21,7 @@ type Config struct {
 	MaxLifetime          time.Duration
 	DefaultNetworkPolicy string
 	MaxFileUploadMB      int64
-	MaxFileDownloadMB    int64 // largest file that can be read from a container
+	MaxFileDownloadMB    int64  // largest file that can be read from a container
 	MaxSkillMB           int64  // max size of an uploaded skill archive (tar.gz), in MB
 	SkillsDir            string // directory inside the container where skills are installed
 	APIKeys              []string
@@ -62,7 +62,7 @@ func (l JobLimits) WithDefaults() JobLimits {
 
 func Load() *Config {
 	return &Config{
-		TenantQuota: domain.TenantQuota{
+		TenantQuota: environment.Quota{
 			Environments: envOrDefaultInt("HAAS_TENANT_MAX_ENVIRONMENTS", 0),
 			CPU:          envOrDefaultFloat("HAAS_TENANT_MAX_CPU", 0),
 			MemoryMB:     envOrDefaultInt("HAAS_TENANT_MAX_MEMORY_MB", 0),

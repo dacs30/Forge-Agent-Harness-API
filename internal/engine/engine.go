@@ -5,6 +5,9 @@ import (
 	"io"
 
 	"haas/internal/domain"
+	"haas/internal/environment"
+	"haas/internal/file"
+	"haas/internal/snapshot"
 )
 
 // InteractiveSession is a live, bidirectional TTY exec session on a container.
@@ -20,7 +23,7 @@ type InteractiveSession interface {
 type Engine interface {
 	// CreateContainer provisions and starts a container per the environment spec.
 	// Returns the Docker container ID.
-	CreateContainer(ctx context.Context, env *domain.Environment) (containerID string, err error)
+	CreateContainer(ctx context.Context, env *environment.Environment) (containerID string, err error)
 
 	// StartContainer starts a created container.
 	StartContainer(ctx context.Context, containerID string) error
@@ -39,27 +42,14 @@ type Engine interface {
 	// ExecExitCode returns the exit code of a completed exec.
 	ExecExitCode(ctx context.Context, execID string) (int, error)
 
-	// ListFiles returns file listing at the given path inside the container.
-	ListFiles(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error)
-
-	// ReadFile returns the contents of a regular file of at most maxBytes inside
-	// the container. See the ErrFile errors.
-	ReadFile(ctx context.Context, containerID, path string, maxBytes int64) (io.ReadCloser, error)
-
-	// WriteFile writes content to a file inside the container.
-	WriteFile(ctx context.Context, containerID string, path string, content io.Reader) error
+	file.Runtime
 
 	// ExtractArchive extracts an uncompressed tar stream into destDir inside the
 	// container, creating destDir if it does not exist. Used to install
 	// multi-file skill directories.
 	ExtractArchive(ctx context.Context, containerID, destDir string, tarStream io.Reader) error
 
-	// SnapshotContainer commits the container's filesystem to a local Docker image
-	// tagged as "haas-snapshots:{snapshotID}". Returns the Docker image ID.
-	SnapshotContainer(ctx context.Context, containerID, snapshotID string) (imageID string, err error)
-
-	// DeleteSnapshotImage removes the local Docker image for a snapshot.
-	DeleteSnapshotImage(ctx context.Context, imageID string) error
+	snapshot.Runtime
 
 	JobEngine
 }

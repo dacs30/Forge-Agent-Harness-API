@@ -5,14 +5,16 @@ import (
 	"time"
 
 	"haas/internal/domain"
-	"haas/internal/store"
+	"haas/internal/environment"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 )
 
 type Store struct {
-	store.Activity
+	environment.Activity
 	mu          sync.RWMutex
-	envs        map[string]*domain.Environment
-	snapshots   map[string]*domain.Snapshot
+	envs        map[string]*environment.Environment
+	snapshots   map[string]*snapshot.Snapshot
 	skills      map[string]*skillRecord
 	jobs        map[string]map[string]*domain.Job // by environment, then job
 	idleTimeout time.Duration
@@ -21,14 +23,14 @@ type Store struct {
 
 // skillRecord bundles skill metadata with its archive bytes for the in-memory store.
 type skillRecord struct {
-	skill   *domain.Skill
+	skill   *skill.Skill
 	archive []byte
 }
 
 func New(idleTimeout, maxLifetime time.Duration) *Store {
 	return &Store{
-		envs:        make(map[string]*domain.Environment),
-		snapshots:   make(map[string]*domain.Snapshot),
+		envs:        make(map[string]*environment.Environment),
+		snapshots:   make(map[string]*snapshot.Snapshot),
 		skills:      make(map[string]*skillRecord),
 		jobs:        make(map[string]map[string]*domain.Job),
 		idleTimeout: idleTimeout,

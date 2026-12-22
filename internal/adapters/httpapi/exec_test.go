@@ -14,6 +14,7 @@ import (
 	"haas/internal/app"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 )
 
 func TestExec_EnvironmentNotFoundPrecedesInvalidJSON(t *testing.T) {
@@ -34,11 +35,11 @@ func TestExec_NonRunningEnvironmentPrecedesInvalidJSON(t *testing.T) {
 	router := app.NewHandler(s, e, l, cfg, mgr)
 	userID, _ := mgr.UserID(testAPIKey)
 	now := time.Now()
-	if err := s.Create(context.Background(), &domain.Environment{
+	if err := s.Create(context.Background(), &environment.Environment{
 		ID:         "env_stopped",
 		TenantID:   userID,
 		UserID:     userID,
-		Status:     domain.StatusStopped,
+		Status:     environment.StatusStopped,
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(60 * time.Minute),

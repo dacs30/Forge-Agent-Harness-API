@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
 func TestConcurrentCommands(t *testing.T) {
 	for _, s := range []store.Store{newSQLStore(t), memory.New(time.Minute, time.Hour)} {
 		ctx := t.Context()
-		env := &domain.Environment{ID: "env", Status: domain.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
+		env := &environment.Environment{ID: "env", Status: environment.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
 		if err := s.Create(ctx, env); err != nil {
 			t.Fatal(err)
 		}

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/domain"
+	"haas/internal/skill"
 	"haas/internal/store"
 )
 
@@ -19,9 +19,9 @@ func skillStores(t *testing.T) map[string]store.Store {
 	}
 }
 
-func newSkill(id, userID, tenantID, name string) *domain.Skill {
+func newSkill(id, userID, tenantID, name string) *skill.Skill {
 	now := time.Now().UTC().Truncate(time.Second)
-	return &domain.Skill{
+	return &skill.Skill{
 		ID:        id,
 		UserID:    userID,
 		TenantID:  tenantID,
@@ -37,9 +37,9 @@ func TestStore_SkillCRUD(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			ctx := context.Background()
 
-			skill := newSkill("skill_a", "user1", "tenant1", "my-skill")
-			skill.SizeBytes = 3
-			if err := s.UpsertSkill(ctx, skill, []byte("abc")); err != nil {
+			sk := newSkill("skill_a", "user1", "tenant1", "my-skill")
+			sk.SizeBytes = 3
+			if err := s.UpsertSkill(ctx, sk, []byte("abc")); err != nil {
 				t.Fatalf("upsert: %v", err)
 			}
 
@@ -60,8 +60,8 @@ func TestStore_SkillCRUD(t *testing.T) {
 			}
 
 			// Tenant isolation: another user cannot read it.
-			if _, err := s.GetSkill(ctx, "skill_a", "user2"); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("expected store.ErrNotFound for other user, got %v", err)
+			if _, err := s.GetSkill(ctx, "skill_a", "user2"); !errors.Is(err, skill.ErrNotFound) {
+				t.Fatalf("expected skill.ErrNotFound for other user, got %v", err)
 			}
 
 			// List scoped to user.
@@ -74,8 +74,8 @@ func TestStore_SkillCRUD(t *testing.T) {
 			if err := s.DeleteSkill(ctx, "skill_a", "user1"); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
-			if _, err := s.GetSkill(ctx, "skill_a", "user1"); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("expected store.ErrNotFound after delete, got %v", err)
+			if _, err := s.GetSkill(ctx, "skill_a", "user1"); !errors.Is(err, skill.ErrNotFound) {
+				t.Fatalf("expected skill.ErrNotFound after delete, got %v", err)
 			}
 		})
 	}

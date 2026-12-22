@@ -7,15 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
+	"haas/internal/platform/id"
 	"haas/internal/platform/telemetry"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 	"haas/internal/store"
 )
 
@@ -25,14 +25,11 @@ var (
 	ErrInvalidCPU          = errors.New("cpu must be between 0.1 and 4")
 	ErrInvalidMemory       = errors.New("memory_mb must be between 128 and 8192")
 	ErrInvalidNetwork      = errors.New("network_policy must be none or full; egress-limited is unsupported")
-	ErrGetEnvironment      = errors.New("failed to get environment")
-	ErrListEnvironments    = errors.New("failed to list environments")
 	ErrCreateEnvironment   = errors.New("failed to create environment")
 	ErrCreateContainer     = errors.New("failed to create container")
 	ErrStartContainer      = errors.New("failed to start container")
 	ErrEnvironmentCreating = errors.New("environment is being created; retry destroy after startup")
 	ErrDeleteEnvironment   = errors.New("failed to delete environment")
-	ErrGetSnapshot         = errors.New("failed to get snapshot")
 	ErrUnknownSkills       = errors.New("unknown skills")
 )
 
@@ -92,8 +89,8 @@ type CreateEnvironmentInput struct {
 // CreateEnvironmentResult is a provisioned environment plus any skills that
 // could not be installed in it.
 type CreateEnvironmentResult struct {
-	*domain.Environment
-	SkillFailures []domain.SkillFailure
+	*environment.Environment
+	SkillFailures []skill.Failure
 }
 
 func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, userID string, input CreateEnvironmentInput) (result *CreateEnvironmentResult, err error) {
@@ -104,10 +101,10 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 	if req.SnapshotID != "" {
 		snap, err := s.store.GetSnapshot(ctx, req.SnapshotID, userID)
 		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return nil, store.ErrNotFound
+			if errors.Is(err, snapshot.ErrNotFound) {
+				return nil, snapshot.ErrNotFound
 			}
-			return nil, fmt.Errorf("%w: %v", ErrGetSnapshot, err)
+			return nil, fmt.Errorf("%w: %v", snapshot.ErrGet, err)
 		}
 		req.Image = snap.ImageRef()
 	} else {
@@ -139,13 +136,13 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 		return nil, ErrInvalidMemory
 	}
 
-	np := domain.NetworkPolicy(req.NetworkPolicy)
+	np := environment.NetworkPolicy(req.NetworkPolicy)
 	if !np.Valid() {
 		return nil, ErrInvalidNetwork
 	}
 
 	// Resolve an explicit selection before reserving quota or touching Docker.
-	var selected []*domain.Skill
+	var selected []*skill.Skill
 	if req.Skills != nil {
 		if selected, err = s.selectSkills(ctx, userID, req.Skills); err != nil {
 			return nil, err
@@ -154,11 +151,11 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 
 	now := time.Now()
 	defer func() { telemetry.Provision(ctx, now, err) }()
-	env := &domain.Environment{
-		ID:       "env_" + strings.ReplaceAll(uuid.New().String(), "-", "")[:12],
+	env := &environment.Environment{
+		ID:       id.New("env", 12),
 		TenantID: tenantID,
 		UserID:   userID,
-		Spec: domain.EnvironmentSpec{
+		Spec: environment.Spec{
 			Image:         req.Image,
 			CPU:           req.CPU,
 			MemoryMB:      req.MemoryMB,
@@ -166,14 +163,14 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 			NetworkPolicy: np,
 			EnvVars:       req.EnvVars,
 		},
-		Status:     domain.StatusCreating,
+		Status:     environment.StatusCreating,
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(s.config.MaxLifetime),
 	}
 
 	if err := s.store.Admit(ctx, env, s.config.TenantQuota); err != nil {
-		if errors.Is(err, store.ErrQuotaExceeded) {
+		if errors.Is(err, environment.ErrQuotaExceeded) {
 			return nil, err
 		}
 		s.logger.Error("failed to store environment", "error", err)
@@ -205,7 +202,7 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 
 	// A failing skill should not block the environment from coming up, so
 	// failures are logged and reported alongside the environment.
-	var skillFailures []domain.SkillFailure
+	var skillFailures []skill.Failure
 	if req.Skills == nil {
 		skillFailures = s.injectAllSkills(ctx, userID, containerID)
 	} else {
@@ -213,13 +210,13 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 	}
 	result = &CreateEnvironmentResult{Environment: env, SkillFailures: skillFailures}
 
-	env.Status = domain.StatusRunning
+	env.Status = environment.StatusRunning
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.store.Update(persistCtx, env); err != nil {
 		s.logger.Error("failed to update environment status to running", "error", err, "env_id", env.ID)
 		// Preserve best-effort status updates for deployments without quotas.
-		if s.config.TenantQuota == (domain.TenantQuota{}) {
+		if s.config.TenantQuota == (environment.Quota{}) {
 			return result, nil
 		}
 		cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -235,24 +232,24 @@ func (s *EnvironmentService) CreateEnvironment(ctx context.Context, tenantID, us
 
 // selectSkills resolves names against userID's library, ignoring duplicates.
 // Any name that is not in the library fails the whole selection.
-func (s *EnvironmentService) selectSkills(ctx context.Context, userID string, names []string) ([]*domain.Skill, error) {
+func (s *EnvironmentService) selectSkills(ctx context.Context, userID string, names []string) ([]*skill.Skill, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	skills, err := s.store.ListSkills(ctx, userID)
 	if err != nil {
 		s.logger.Error("failed to list skills for selection", "error", err, "user_id", userID)
-		return nil, fmt.Errorf("%w: %v", ErrListSkills, err)
+		return nil, fmt.Errorf("%w: %v", skill.ErrList, err)
 	}
-	byName := make(map[string]*domain.Skill, len(skills))
-	for _, skill := range skills {
+	byName := make(map[string]*skill.Skill, len(skills))
+	for _, sk := range skills {
 		// ListSkills("") is unscoped, so check ownership here as well.
-		if skill.UserID == userID {
-			byName[skill.Name] = skill
+		if sk.UserID == userID {
+			byName[sk.Name] = sk
 		}
 	}
 
-	var selected []*domain.Skill
+	var selected []*skill.Skill
 	var unknown []string
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -260,8 +257,8 @@ func (s *EnvironmentService) selectSkills(ctx context.Context, userID string, na
 			continue
 		}
 		seen[name] = true
-		if skill, ok := byName[name]; ok {
-			selected = append(selected, skill)
+		if sk, ok := byName[name]; ok {
+			selected = append(selected, sk)
 		} else {
 			unknown = append(unknown, name)
 		}
@@ -273,11 +270,11 @@ func (s *EnvironmentService) selectSkills(ctx context.Context, userID string, na
 }
 
 // injectAllSkills installs every skill registered for userID.
-func (s *EnvironmentService) injectAllSkills(ctx context.Context, userID, containerID string) []domain.SkillFailure {
+func (s *EnvironmentService) injectAllSkills(ctx context.Context, userID, containerID string) []skill.Failure {
 	skills, err := s.store.ListSkills(ctx, userID)
 	if err != nil {
 		s.logger.Error("failed to list skills for injection", "error", err, "user_id", userID)
-		return []domain.SkillFailure{{Reason: "failed to list registered skills; none were installed"}}
+		return []skill.Failure{{Reason: "failed to list registered skills; none were installed"}}
 	}
 	return s.injectSkills(ctx, userID, containerID, skills)
 }
@@ -285,19 +282,19 @@ func (s *EnvironmentService) injectAllSkills(ctx context.Context, userID, contai
 // injectSkills installs skills into the container's skills directory. It is
 // best-effort: a failure on one skill is logged and reported, and the remaining
 // skills (and the environment) proceed.
-func (s *EnvironmentService) injectSkills(ctx context.Context, userID, containerID string, skills []*domain.Skill) []domain.SkillFailure {
-	var failures []domain.SkillFailure
-	for _, skill := range skills {
-		archive, err := s.store.GetSkillArchive(ctx, skill.ID, userID)
+func (s *EnvironmentService) injectSkills(ctx context.Context, userID, containerID string, skills []*skill.Skill) []skill.Failure {
+	var failures []skill.Failure
+	for _, sk := range skills {
+		archive, err := s.store.GetSkillArchive(ctx, sk.ID, userID)
 		if err != nil {
-			s.logger.Warn("failed to load skill archive, skipping", "error", err, "skill_id", skill.ID)
-			failures = append(failures, domain.SkillFailure{Name: skill.Name, Reason: "failed to load skill archive"})
+			s.logger.Warn("failed to load skill archive, skipping", "error", err, "skill_id", sk.ID)
+			failures = append(failures, skill.Failure{Name: sk.Name, Reason: "failed to load skill archive"})
 			continue
 		}
-		destDir := skill.InstallDir(s.config.SkillsDir)
+		destDir := sk.InstallDir(s.config.SkillsDir)
 		if err := s.engine.ExtractArchive(ctx, containerID, destDir, bytes.NewReader(archive)); err != nil {
-			s.logger.Warn("failed to inject skill, skipping", "error", err, "skill_id", skill.ID, "name", skill.Name)
-			failures = append(failures, domain.SkillFailure{Name: skill.Name, Reason: "failed to install skill into container"})
+			s.logger.Warn("failed to inject skill, skipping", "error", err, "skill_id", sk.ID, "name", sk.Name)
+			failures = append(failures, skill.Failure{Name: sk.Name, Reason: "failed to install skill into container"})
 			continue
 		}
 	}
@@ -307,19 +304,19 @@ func (s *EnvironmentService) injectSkills(ctx context.Context, userID, container
 func (s *EnvironmentService) DestroyEnvironment(ctx context.Context, id, userID string) error {
 	env, err := s.store.Get(ctx, id, userID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return store.ErrNotFound
+		if errors.Is(err, environment.ErrNotFound) {
+			return environment.ErrNotFound
 		}
-		return fmt.Errorf("%w: %v", ErrGetEnvironment, err)
+		return fmt.Errorf("%w: %v", environment.ErrGet, err)
 	}
 
-	if env.Status == domain.StatusCreating {
+	if env.Status == environment.StatusCreating {
 		return ErrEnvironmentCreating
 	}
 	return s.removeEnvironment(ctx, env)
 }
 
-func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.Environment) (err error) {
+func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *environment.Environment) (err error) {
 	ctx, span := telemetry.Start(ctx, "service.cleanup")
 	defer func() {
 		if err != nil {
@@ -332,7 +329,7 @@ func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.
 			s.logger.Error("failed to remove container", "error", err, "env_id", env.ID)
 			// Preserve the container ID even if startup failed before the first update.
 			pending := *env
-			pending.Status = domain.StatusStopping
+			pending.Status = environment.StatusStopping
 			pending.ExpiresAt = time.Now()
 			retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
@@ -349,33 +346,6 @@ func (s *EnvironmentService) removeEnvironment(ctx context.Context, env *domain.
 	}
 
 	return nil
-}
-
-func (s *EnvironmentService) GetEnvironment(ctx context.Context, id, userID string) (*domain.Environment, error) {
-	env, err := s.store.Get(ctx, id, userID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, store.ErrNotFound
-		}
-		return nil, fmt.Errorf("%w: %v", ErrGetEnvironment, err)
-	}
-	return env, nil
-}
-
-func (s *EnvironmentService) ListEnvironments(ctx context.Context, userID string) ([]*domain.Environment, error) {
-	envs, err := s.store.List(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrListEnvironments, err)
-	}
-	return envs, nil
-}
-
-func (s *EnvironmentService) ListTenantEnvironments(ctx context.Context, tenantID string) ([]*domain.Environment, error) {
-	envs, err := s.store.ListByTenant(ctx, tenantID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrListEnvironments, err)
-	}
-	return envs, nil
 }
 
 func imageAllowed(image string, allowlist []string) bool {

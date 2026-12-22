@@ -3,15 +3,15 @@ package docker
 import (
 	"github.com/docker/docker/api/types/container"
 
-	"haas/internal/domain"
+	"haas/internal/environment"
 )
 
-func networkMode(policy domain.NetworkPolicy) container.NetworkMode {
+func networkMode(policy environment.NetworkPolicy) container.NetworkMode {
 	switch policy {
-	case domain.NetworkNone:
+	case environment.NetworkNone:
 		return "none"
 
-	case domain.NetworkFull:
+	case environment.NetworkFull:
 		return "bridge"
 	default:
 		return "none"

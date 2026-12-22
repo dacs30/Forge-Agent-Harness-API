@@ -6,18 +6,20 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/service"
-	"haas/internal/store"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 )
 
 type EnvironmentHandler struct {
 	service *service.EnvironmentService
+	envs    *environment.Service
 }
 
-func NewEnvironmentHandler(svc *service.EnvironmentService) *EnvironmentHandler {
-	return &EnvironmentHandler{service: svc}
+func NewEnvironmentHandler(svc *service.EnvironmentService, envs *environment.Service) *EnvironmentHandler {
+	return &EnvironmentHandler{service: svc, envs: envs}
 }
 
 type CreateEnvironmentRequest struct {
@@ -32,10 +34,10 @@ type CreateEnvironmentRequest struct {
 }
 
 type CreateEnvironmentResponse struct {
-	ID            string                `json:"id"`
-	Status        string                `json:"status"`
-	Image         string                `json:"image"`
-	SkillFailures []domain.SkillFailure `json:"skill_failures,omitempty"`
+	ID            string          `json:"id"`
+	Status        string          `json:"status"`
+	Image         string          `json:"image"`
+	SkillFailures []skill.Failure `json:"skill_failures,omitempty"`
 }
 
 func (h *EnvironmentHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +89,7 @@ func (h *EnvironmentHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	env, err := h.service.GetEnvironment(r.Context(), id, userID)
+	env, err := h.envs.Get(r.Context(), id, userID)
 	if err != nil {
 		writeGetEnvironmentError(w, err)
 		return
@@ -99,7 +101,7 @@ func (h *EnvironmentHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *EnvironmentHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
-	envs, err := h.service.ListEnvironments(r.Context(), userID)
+	envs, err := h.envs.List(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list environments")
 		return
@@ -112,7 +114,7 @@ func (h *EnvironmentHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h *EnvironmentHandler) ListTenant(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantIDFromContext(r.Context())
 
-	envs, err := h.service.ListTenantEnvironments(r.Context(), tenantID)
+	envs, err := h.envs.ListTenant(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list environments")
 		return
@@ -122,7 +124,7 @@ func (h *EnvironmentHandler) ListTenant(w http.ResponseWriter, r *http.Request) 
 
 func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrQuotaExceeded):
+	case errors.Is(err, environment.ErrQuotaExceeded):
 		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, service.ErrImageRequired):
 		writeError(w, http.StatusBadRequest, service.ErrImageRequired.Error())
@@ -136,11 +138,11 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, service.ErrInvalidNetwork.Error())
 	case errors.Is(err, service.ErrUnknownSkills):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, service.ErrListSkills):
-		writeError(w, http.StatusInternalServerError, service.ErrListSkills.Error())
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, skill.ErrList):
+		writeError(w, http.StatusInternalServerError, skill.ErrList.Error())
+	case errors.Is(err, snapshot.ErrNotFound):
 		writeError(w, http.StatusNotFound, "snapshot not found")
-	case errors.Is(err, service.ErrGetSnapshot):
+	case errors.Is(err, snapshot.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get snapshot")
 	case errors.Is(err, service.ErrCreateContainer):
 		writeError(w, http.StatusInternalServerError, "failed to create container")
@@ -155,9 +157,9 @@ func writeDestroyEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrEnvironmentCreating):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to delete environment")
@@ -165,7 +167,7 @@ func writeDestroyEnvironmentError(w http.ResponseWriter, err error) {
 }
 
 func writeGetEnvironmentError(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, environment.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "environment not found")
 		return
 	}

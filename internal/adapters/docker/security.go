@@ -3,12 +3,12 @@ package docker
 import (
 	"fmt"
 
-	"github.com/docker/docker/api/types/container"
+	"haas/internal/environment"
 
-	"haas/internal/domain"
+	"github.com/docker/docker/api/types/container"
 )
 
-func securityHostConfig(spec domain.EnvironmentSpec) *container.HostConfig {
+func securityHostConfig(spec environment.Spec) *container.HostConfig {
 	hc := &container.HostConfig{
 		Privileged: false,
 		CapDrop:    []string{"ALL"},
@@ -23,7 +23,7 @@ func securityHostConfig(spec domain.EnvironmentSpec) *container.HostConfig {
 		},
 	}
 
-	if spec.NetworkPolicy != domain.NetworkNone {
+	if spec.NetworkPolicy != environment.NetworkNone {
 		hc.CapAdd = []string{"NET_BIND_SERVICE"}
 	}
 

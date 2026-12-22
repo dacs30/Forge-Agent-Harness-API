@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/skill"
 	"haas/internal/store"
 	"haas/pkg/apitypes"
 	"haas/pkg/sdk"
@@ -23,7 +23,7 @@ type listSkillsFailStore struct {
 	store.Store
 }
 
-func (listSkillsFailStore) ListSkills(context.Context, string) ([]*domain.Skill, error) {
+func (listSkillsFailStore) ListSkills(context.Context, string) ([]*skill.Skill, error) {
 	return nil, errors.New("secret db error")
 }
 

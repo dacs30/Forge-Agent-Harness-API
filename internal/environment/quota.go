@@ -1,19 +1,23 @@
-package store
+package environment
 
 import (
-	"errors"
 	"fmt"
 	"math"
-
-	"haas/internal/domain"
 )
 
-var ErrQuotaExceeded = errors.New("tenant quota exceeded")
+// Quota sets independent aggregate limits; zero means unlimited.
+type Quota struct {
+	Environments int64
+	CPU          float64
+	MemoryMB     int64
+}
 
-// Every persisted environment reserves capacity until cleanup deletes it.
-type TenantUsage struct{ Environments, NanoCPU, MemoryMB int64 }
+// Usage is what a tenant already holds. Every persisted environment reserves
+// capacity until cleanup deletes it.
+type Usage struct{ Environments, NanoCPU, MemoryMB int64 }
 
-func (u TenantUsage) Check(q domain.TenantQuota, spec domain.EnvironmentSpec) error {
+// Check returns ErrQuotaExceeded, with the details, if spec does not fit.
+func (u Usage) Check(q Quota, spec Spec) error {
 	if q.Environments > 0 && u.Environments >= q.Environments {
 		return fmt.Errorf("%w for environments: used=%d requested=1 limit=%d; destroy unused environments and retry after cleanup", ErrQuotaExceeded, u.Environments, q.Environments)
 	}

@@ -6,15 +6,15 @@ import (
 	"sync"
 	"time"
 
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/telemetry"
 	"haas/internal/store"
 )
 
 // JobActivity reports whether an environment has unfinished background jobs.
 type JobActivity interface {
-	Active(ctx context.Context, env *domain.Environment) (bool, error)
+	Active(ctx context.Context, env *environment.Environment) (bool, error)
 }
 
 type Reaper struct {
@@ -96,7 +96,7 @@ func (r *Reaper) reap() {
 	reaped := 0
 	for _, env := range expired {
 		// Startup owns cleanup until it publishes a container ID or rolls back.
-		if env.Status == domain.StatusCreating {
+		if env.Status == environment.StatusCreating {
 			continue
 		}
 		if r.reapOne(ctx, env) {
@@ -108,7 +108,7 @@ func (r *Reaper) reap() {
 	}
 }
 
-func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) bool {
+func (r *Reaper) reapOne(ctx context.Context, candidate *environment.Environment) bool {
 	release := r.store.ClaimExpiry(candidate)
 	if release == nil {
 		return false
@@ -123,7 +123,7 @@ func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) boo
 	if env.ContainerID != candidate.ContainerID || env.Status != candidate.Status || (time.Now().Before(env.ExpiresAt) && time.Since(env.LastUsedAt) <= r.idleTimeout) {
 		return false
 	}
-	if r.jobs != nil && env.Status == domain.StatusRunning && time.Now().Before(env.ExpiresAt) && r.keepForJobs(ctx, env) {
+	if r.jobs != nil && env.Status == environment.StatusRunning && time.Now().Before(env.ExpiresAt) && r.keepForJobs(ctx, env) {
 		return false
 	}
 	r.logger.Info("reaping expired environment",
@@ -149,7 +149,7 @@ func (r *Reaper) reapOne(ctx context.Context, candidate *domain.Environment) boo
 }
 
 // keepForJobs runs with the expiry claimed, so no job can start meanwhile.
-func (r *Reaper) keepForJobs(ctx context.Context, env *domain.Environment) bool {
+func (r *Reaper) keepForJobs(ctx context.Context, env *environment.Environment) bool {
 	active, err := r.jobs.Active(ctx, env)
 	if err != nil {
 		// Maximum lifetime still bounds an environment that cannot be checked.

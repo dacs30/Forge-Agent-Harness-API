@@ -12,10 +12,10 @@ import (
 
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/telemetry"
 	"haas/internal/service"
-	"haas/internal/store"
 )
 
 type ExecHandler struct {
@@ -112,9 +112,9 @@ func (h *ExecHandler) Exec(w http.ResponseWriter, r *http.Request) {
 
 func writePrepareExecError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
@@ -123,7 +123,7 @@ func writePrepareExecError(w http.ResponseWriter, err error) {
 
 func writeStartExecError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
 	case errors.Is(err, service.ErrCommandRequired):
 		writeError(w, http.StatusBadRequest, "command is required")

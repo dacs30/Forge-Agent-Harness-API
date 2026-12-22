@@ -11,6 +11,7 @@ import (
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
 	"haas/internal/service"
 )
@@ -23,7 +24,7 @@ func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
 		e := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { stops++; return nil }}
 		seed := func() {
 			now := time.Now()
-			if err := s.Create(ctx, &domain.Environment{ID: "env", UserID: "user", ContainerID: "c", Status: domain.StatusRunning, LastUsedAt: now, ExpiresAt: now.Add(3 * time.Hour)}); err != nil {
+			if err := s.Create(ctx, &environment.Environment{ID: "env", UserID: "user", ContainerID: "c", Status: environment.StatusRunning, LastUsedAt: now, ExpiresAt: now.Add(3 * time.Hour)}); err != nil {
 				t.Fatal(err)
 			}
 			// Only the stored record exists, as after a server restart.
