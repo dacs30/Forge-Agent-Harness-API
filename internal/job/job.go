@@ -1,23 +1,25 @@
-package domain
+// Package job runs commands in the background of an environment, independently
+// of requests and server restarts. See docs/jobs.md.
+package job
 
 import "time"
 
-type JobState string
+type State string
 
 const (
-	JobStarting  JobState = "starting"
-	JobRunning   JobState = "running"
-	JobExited    JobState = "exited"
-	JobCancelled JobState = "cancelled"
-	JobTimedOut  JobState = "timed_out"
-	JobFailed    JobState = "failed" // the command never ran
-	JobLost      JobState = "lost"   // the outcome cannot be known
+	Starting  State = "starting"
+	Running   State = "running"
+	Exited    State = "exited"
+	Cancelled State = "cancelled"
+	TimedOut  State = "timed_out"
+	Failed    State = "failed" // the command never ran
+	Lost      State = "lost"   // the outcome cannot be known
 )
 
 // Terminal states never change once stored.
-func (s JobState) Terminal() bool {
+func (s State) Terminal() bool {
 	switch s {
-	case JobExited, JobCancelled, JobTimedOut, JobFailed, JobLost:
+	case Exited, Cancelled, TimedOut, Failed, Lost:
 		return true
 	}
 	return false
@@ -33,12 +35,12 @@ type Job struct {
 	CreatedAt         time.Time  `json:"created_at"`
 	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
 	ExecID            string     `json:"-"`
-	JobResult
+	Result
 }
 
-// JobResult is the observed part of a job.
-type JobResult struct {
-	State       JobState   `json:"state"`
+// Result is the observed part of a job.
+type Result struct {
+	State       State      `json:"state"`
 	ExitCode    *int       `json:"exit_code,omitempty"`
 	Signal      int        `json:"signal,omitempty"`
 	Error       string     `json:"error,omitempty"`
@@ -48,8 +50,8 @@ type JobResult struct {
 	StderrBytes int64      `json:"stderr_bytes"`
 }
 
-// JobSpec is what the engine needs to run a job.
-type JobSpec struct {
+// Spec is what the runtime needs to run a job.
+type Spec struct {
 	ID          string
 	Command     []string
 	WorkingDir  string
@@ -59,21 +61,21 @@ type JobSpec struct {
 	Prune       []string // finished jobs whose files should be removed
 }
 
-type JobStartRequest struct {
+type StartRequest struct {
 	Command        []string `json:"command"`
 	WorkingDir     string   `json:"working_dir"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
-// JobLogChunk is a contiguous range of one output stream.
-type JobLogChunk struct {
+// LogChunk is a contiguous range of one output stream.
+type LogChunk struct {
 	Offset  int64 // absolute position of Data, after skipping discarded output
 	Data    []byte
 	End     int64 // stream length as last recorded by the supervisor
 	Dropped int64 // bytes that could not be stored
 }
 
-type JobLogs struct {
+type Logs struct {
 	Stream       string `json:"stream"`
 	Encoding     string `json:"encoding"` // "utf-8" or "base64"
 	Data         string `json:"data"`

@@ -7,7 +7,9 @@ import (
 	"haas/internal/adapters/httpapi"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/file"
+	"haas/internal/job"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/service"
@@ -23,13 +25,11 @@ func NewServices(s store.Store, e engine.Engine, logger *slog.Logger, cfg *confi
 	return httpapi.Services{
 		Lifecycle:    service.NewEnvironmentService(s, e, logger, cfg),
 		Environments: envs,
-		Exec:         service.NewExecService(s, e, logger),
-		Jobs:         service.NewJobService(s, e, logger, cfg),
+		Execution:    execution.NewService(envs, e, logger),
+		Jobs:         job.NewService(envs, s, e, logger, cfg.Jobs),
 		Files:        file.NewService(envs, e, logger, cfg.MaxFileUploadMB<<20, cfg.MaxFileDownloadMB<<20),
 		Snapshots:    snapshot.NewService(envs, s, e, logger),
 		Skills:       skill.NewService(envs, s, e, logger, cfg.SkillsDir, cfg.MaxSkillMB<<20),
-		Store:        s,
-		Engine:       e,
 	}
 }
 

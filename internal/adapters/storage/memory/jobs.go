@@ -6,78 +6,77 @@ import (
 	"slices"
 	"time"
 
-	"haas/internal/domain"
 	"haas/internal/environment"
-	"haas/internal/store"
+	"haas/internal/job"
 )
 
-func copyJob(j *domain.Job) *domain.Job {
+func copyJob(j *job.Job) *job.Job {
 	c := *j
 	c.Command = slices.Clone(j.Command)
 	return &c
 }
 
-func (s *Store) CreateJob(_ context.Context, job *domain.Job) error {
+func (s *Store) CreateJob(_ context.Context, j *job.Job) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if env := s.envs[job.EnvironmentID]; env == nil || env.Status != environment.StatusRunning {
+	if env := s.envs[j.EnvironmentID]; env == nil || env.Status != environment.StatusRunning {
 		return environment.ErrNotFound
 	}
-	if s.jobs[job.EnvironmentID] == nil {
-		s.jobs[job.EnvironmentID] = make(map[string]*domain.Job)
+	if s.jobs[j.EnvironmentID] == nil {
+		s.jobs[j.EnvironmentID] = make(map[string]*job.Job)
 	}
-	s.jobs[job.EnvironmentID][job.ID] = copyJob(job)
+	s.jobs[j.EnvironmentID][j.ID] = copyJob(j)
 	return nil
 }
 
-func (s *Store) GetJob(_ context.Context, envID, id string) (*domain.Job, error) {
+func (s *Store) GetJob(_ context.Context, envID, id string) (*job.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	job := s.jobs[envID][id]
-	if job == nil {
-		return nil, store.ErrJobNotFound
+	j := s.jobs[envID][id]
+	if j == nil {
+		return nil, job.ErrNotFound
 	}
-	return copyJob(job), nil
+	return copyJob(j), nil
 }
 
-func (s *Store) ListJobs(_ context.Context, envID string) ([]*domain.Job, error) {
+func (s *Store) ListJobs(_ context.Context, envID string) ([]*job.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	jobs := make([]*domain.Job, 0, len(s.jobs[envID]))
-	for _, job := range s.jobs[envID] {
-		jobs = append(jobs, copyJob(job))
+	jobs := make([]*job.Job, 0, len(s.jobs[envID]))
+	for _, j := range s.jobs[envID] {
+		jobs = append(jobs, copyJob(j))
 	}
-	slices.SortFunc(jobs, func(a, b *domain.Job) int {
+	slices.SortFunc(jobs, func(a, b *job.Job) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
 	})
 	return jobs, nil
 }
 
-func (s *Store) updateJob(envID, id string, update func(*domain.Job)) (bool, error) {
+func (s *Store) updateJob(envID, id string, update func(*job.Job)) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	job := s.jobs[envID][id]
-	if job == nil || job.State.Terminal() {
+	j := s.jobs[envID][id]
+	if j == nil || j.State.Terminal() {
 		return false, nil
 	}
-	update(job)
+	update(j)
 	return true, nil
 }
 
 func (s *Store) SetJobExec(_ context.Context, envID, id, execID string) (bool, error) {
-	return s.updateJob(envID, id, func(j *domain.Job) { j.ExecID = execID })
+	return s.updateJob(envID, id, func(j *job.Job) { j.ExecID = execID })
 }
 
 func (s *Store) RequestJobCancel(_ context.Context, envID, id string, at time.Time) (bool, error) {
-	return s.updateJob(envID, id, func(j *domain.Job) {
+	return s.updateJob(envID, id, func(j *job.Job) {
 		if j.CancelRequestedAt == nil {
 			j.CancelRequestedAt = &at
 		}
 	})
 }
 
-func (s *Store) FinishJob(_ context.Context, envID, id string, result domain.JobResult) (bool, error) {
-	return s.updateJob(envID, id, func(j *domain.Job) { j.JobResult = result })
+func (s *Store) FinishJob(_ context.Context, envID, id string, result job.Result) (bool, error) {
+	return s.updateJob(envID, id, func(j *job.Job) { j.Result = result })
 }
 
 func (s *Store) DeleteJobs(_ context.Context, envID string, ids []string) error {

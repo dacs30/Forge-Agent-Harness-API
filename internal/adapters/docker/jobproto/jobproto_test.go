@@ -3,13 +3,11 @@ package jobproto
 import (
 	"strings"
 	"testing"
-
-	"haas/internal/domain"
 )
 
 func TestStatusRoundTrip(t *testing.T) {
 	code := 143
-	in := Status{State: domain.JobCancelled, ExitCode: &code, Signal: 15, Reason: ReasonNotExecutable, StartedMS: 1 << 45, FinishedMS: 1 << 45, SegmentSize: MaxSegmentSize,
+	in := Status{State: Cancelled, ExitCode: &code, Signal: 15, Reason: ReasonNotExecutable, StartedMS: 1 << 45, FinishedMS: 1 << 45, SegmentSize: MaxSegmentSize,
 		Stdout: Log{First: 1 << 30, End: 1<<60 + 5, Dropped: 1 << 62}, Stderr: Log{End: 3}}
 	b, err := in.Encode()
 	if err != nil || len(b) != StatusSize {

@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"haas/internal/environment"
+	"haas/internal/job"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
 )
@@ -14,7 +15,7 @@ type Store interface {
 	environment.Repository
 	snapshot.Repository
 	skill.Repository
-	JobStore
+	job.Repository
 
 	// BootstrapUser persists a key-hash → user-ID mapping on startup.
 	// Called once per API key when using a persistent store.

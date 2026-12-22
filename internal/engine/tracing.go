@@ -2,10 +2,9 @@ package engine
 
 import (
 	"context"
-	"io"
 
-	"haas/internal/domain"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/platform/telemetry"
 )
 
@@ -27,12 +26,12 @@ func (e Traced) StopContainer(ctx context.Context, id string) (err error) {
 	defer func() { telemetry.End(span, err) }()
 	return e.Engine.StopContainer(ctx, id)
 }
-func (e Traced) Exec(ctx context.Context, id string, req domain.ExecRequest) (r io.ReadCloser, err error) {
+func (e Traced) Exec(ctx context.Context, id string, req execution.Request) (p execution.Process, err error) {
 	ctx, span := telemetry.Start(ctx, "engine.exec")
 	defer func() { telemetry.End(span, err) }()
 	return e.Engine.Exec(ctx, id, req)
 }
-func (e Traced) ExecInteractive(ctx context.Context, id string, req domain.ExecRequest) (s InteractiveSession, err error) {
+func (e Traced) ExecInteractive(ctx context.Context, id string, req execution.Request) (t execution.Terminal, err error) {
 	ctx, span := telemetry.Start(ctx, "engine.interactive")
 	defer func() { telemetry.End(span, err) }()
 	return e.Engine.ExecInteractive(ctx, id, req)

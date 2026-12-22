@@ -1,9 +1,7 @@
 package httpapi_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +10,9 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 )
 
 func TestExec_EnvironmentNotFoundPrecedesInvalidJSON(t *testing.T) {
@@ -75,17 +73,14 @@ func TestExec_CommandRequired(t *testing.T) {
 func TestExec_StreamsWithTimeoutAndExitCode(t *testing.T) {
 	s, e, l, cfg, mgr := testDeps()
 	mock := e.(*engine.MockEngine)
-	mock.ExecFn = func(ctx context.Context, _ string, req domain.ExecRequest) (io.ReadCloser, error) {
+	mock.ExecFn = func(ctx context.Context, _ string, req execution.Request) (execution.Process, error) {
 		if req.TimeoutSeconds != 1 {
 			t.Fatalf("timeout_seconds: want 1, got %d", req.TimeoutSeconds)
 		}
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("exec context should still be active: %v", err)
 		}
-		return &execIDReadCloser{
-			Reader: bytes.NewReader(dockerMux(1, "hello\n")),
-			execID: "exec-timeout",
-		}, nil
+		return &engine.MockProcess{Stdout: io.NopCloser(strings.NewReader("hello\n")), ID: "exec-timeout"}, nil
 	}
 	mock.ExecExitCodeFn = func(ctx context.Context, execID string) (int, error) {
 		if execID != "exec-timeout" {
@@ -117,28 +112,4 @@ func TestExec_StreamsWithTimeoutAndExitCode(t *testing.T) {
 	if !strings.Contains(body, `{"stream":"exit","data":"7"}`) {
 		t.Fatalf("exit event missing from body:\n%s", body)
 	}
-}
-
-type execIDReadCloser struct {
-	*bytes.Reader
-	execID string
-}
-
-func (r *execIDReadCloser) Close() error {
-	return nil
-}
-
-func (r *execIDReadCloser) ExecID() string {
-	return r.execID
-}
-
-func dockerMux(streamType byte, payload string) []byte {
-	data := []byte(payload)
-	var out bytes.Buffer
-	header := make([]byte, 8)
-	header[0] = streamType
-	binary.BigEndian.PutUint32(header[4:8], uint32(len(data)))
-	out.Write(header)
-	out.Write(data)
-	return out.Bytes()
 }

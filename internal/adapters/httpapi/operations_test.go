@@ -1,11 +1,9 @@
 package httpapi_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -17,8 +15,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/execution"
 	"haas/internal/platform/telemetry"
 )
 
@@ -49,9 +47,9 @@ func TestOperationalTelemetry(t *testing.T) {
 	id := envs[0].ID
 	mock := e.(*engine.MockEngine)
 	var engineSpan trace.SpanContext
-	mock.ExecFn = func(ctx context.Context, _ string, _ domain.ExecRequest) (io.ReadCloser, error) {
+	mock.ExecFn = func(ctx context.Context, _ string, _ execution.Request) (execution.Process, error) {
 		engineSpan = trace.SpanContextFromContext(ctx)
-		return &execIDReadCloser{Reader: bytes.NewReader(nil), execID: "PRIVATE"}, nil
+		return &engine.MockProcess{ID: "PRIVATE"}, nil
 	}
 	mock.ExecExitCodeFn = func(context.Context, string) (int, error) { return 42, nil }
 	call("POST", id+"/exec", `{"command":["PRIVATE"]}`, 200)

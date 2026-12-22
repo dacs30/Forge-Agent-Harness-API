@@ -7,9 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"haas/internal/domain"
 	"haas/internal/environment"
-	"haas/internal/store"
+	"haas/internal/job"
 )
 
 // Job times are Unix milliseconds: jobs are often shorter than a second.
@@ -46,8 +45,8 @@ func millis(t *time.Time) any {
 	return t.UnixMilli()
 }
 
-func (s *Store) CreateJob(ctx context.Context, job *domain.Job) error {
-	command, err := json.Marshal(job.Command)
+func (s *Store) CreateJob(ctx context.Context, j *job.Job) error {
+	command, err := json.Marshal(j.Command)
 	if err != nil {
 		return err
 	}
@@ -58,7 +57,7 @@ func (s *Store) CreateJob(ctx context.Context, job *domain.Job) error {
 		SELECT CAST(? AS TEXT), id, CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT), '', CAST(? AS BIGINT),
 			CAST(? AS TEXT), FALSE, 0, '', 0, 0
 		FROM environments WHERE id = ? AND status = 'running'`),
-		job.ID, string(command), job.WorkingDir, job.TimeoutSeconds, job.CreatedAt.UnixMilli(), string(job.State), job.EnvironmentID)
+		j.ID, string(command), j.WorkingDir, j.TimeoutSeconds, j.CreatedAt.UnixMilli(), string(j.State), j.EnvironmentID)
 	if err != nil {
 		return err
 	}
@@ -70,9 +69,9 @@ func (s *Store) CreateJob(ctx context.Context, job *domain.Job) error {
 	return nil
 }
 
-func scanJob(row interface{ Scan(...any) error }) (*domain.Job, error) {
+func scanJob(row interface{ Scan(...any) error }) (*job.Job, error) {
 	var (
-		j                           domain.Job
+		j                           job.Job
 		command, state              string
 		created                     int64
 		cancelled, started, stopped sql.NullInt64
@@ -85,7 +84,7 @@ func scanJob(row interface{ Scan(...any) error }) (*domain.Job, error) {
 	if err := json.Unmarshal([]byte(command), &j.Command); err != nil {
 		return nil, err
 	}
-	j.State = domain.JobState(state)
+	j.State = job.State(state)
 	j.CreatedAt = time.UnixMilli(created)
 	for _, f := range []struct {
 		from sql.NullInt64
@@ -103,27 +102,27 @@ func scanJob(row interface{ Scan(...any) error }) (*domain.Job, error) {
 	return &j, nil
 }
 
-func (s *Store) GetJob(ctx context.Context, envID, id string) (*domain.Job, error) {
-	job, err := scanJob(s.db.QueryRowContext(ctx, s.rebind(`SELECT `+jobColumns+` FROM jobs WHERE environment_id = ? AND id = ?`), envID, id))
+func (s *Store) GetJob(ctx context.Context, envID, id string) (*job.Job, error) {
+	j, err := scanJob(s.db.QueryRowContext(ctx, s.rebind(`SELECT `+jobColumns+` FROM jobs WHERE environment_id = ? AND id = ?`), envID, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrJobNotFound
+		return nil, job.ErrNotFound
 	}
-	return job, err
+	return j, err
 }
 
-func (s *Store) ListJobs(ctx context.Context, envID string) ([]*domain.Job, error) {
+func (s *Store) ListJobs(ctx context.Context, envID string) ([]*job.Job, error) {
 	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+jobColumns+` FROM jobs WHERE environment_id = ? ORDER BY created_at DESC, id DESC`), envID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	jobs := []*domain.Job{}
+	jobs := []*job.Job{}
 	for rows.Next() {
-		job, err := scanJob(rows)
+		j, err := scanJob(rows)
 		if err != nil {
 			return nil, err
 		}
-		jobs = append(jobs, job)
+		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
 }
@@ -145,7 +144,7 @@ func (s *Store) RequestJobCancel(ctx context.Context, envID, id string, at time.
 	return s.updateJob(ctx, `cancel_requested_at = COALESCE(cancel_requested_at, ?)`, envID, id, at.UnixMilli())
 }
 
-func (s *Store) FinishJob(ctx context.Context, envID, id string, r domain.JobResult) (bool, error) {
+func (s *Store) FinishJob(ctx context.Context, envID, id string, r job.Result) (bool, error) {
 	var exitCode any
 	if r.ExitCode != nil {
 		exitCode = *r.ExitCode

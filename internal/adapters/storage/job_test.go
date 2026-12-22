@@ -9,8 +9,8 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/domain"
 	"haas/internal/environment"
+	"haas/internal/job"
 	"haas/internal/store"
 )
 
@@ -26,8 +26,8 @@ func jobEnv(t *testing.T, s store.Store, id string, status environment.Status) {
 	}
 }
 
-func newJob(id, env string, at time.Time) *domain.Job {
-	return &domain.Job{ID: id, EnvironmentID: env, Command: []string{"echo", "a b", "é"}, WorkingDir: "/w", TimeoutSeconds: 5, CreatedAt: at, JobResult: domain.JobResult{State: domain.JobStarting}}
+func newJob(id, env string, at time.Time) *job.Job {
+	return &job.Job{ID: id, EnvironmentID: env, Command: []string{"echo", "a b", "é"}, WorkingDir: "/w", TimeoutSeconds: 5, CreatedAt: at, Result: job.Result{State: job.Starting}}
 }
 
 func TestStore_JobLifecycle(t *testing.T) {
@@ -60,24 +60,24 @@ func TestStore_JobLifecycle(t *testing.T) {
 			must(true)(s.RequestJobCancel(ctx, "env", "a", at.Add(time.Second)))
 			must(true)(s.RequestJobCancel(ctx, "env", "a", at.Add(time.Minute)))
 			must(false)(s.SetJobExec(ctx, "other", "a", "wrong environment"))
-			job, err := s.GetJob(ctx, "env", "a")
-			if err != nil || job.ExecID != "exec" || job.Command[2] != "é" || job.WorkingDir != "/w" || job.TimeoutSeconds != 5 ||
-				!job.CreatedAt.Equal(at) || !job.CancelRequestedAt.Equal(at.Add(time.Second)) || job.ExitCode != nil || job.StartedAt != nil {
-				t.Fatalf("%+v %v", job, err)
+			j, err := s.GetJob(ctx, "env", "a")
+			if err != nil || j.ExecID != "exec" || j.Command[2] != "é" || j.WorkingDir != "/w" || j.TimeoutSeconds != 5 ||
+				!j.CreatedAt.Equal(at) || !j.CancelRequestedAt.Equal(at.Add(time.Second)) || j.ExitCode != nil || j.StartedAt != nil {
+				t.Fatalf("%+v %v", j, err)
 			}
-			if _, err := s.GetJob(ctx, "other", "a"); !errors.Is(err, store.ErrJobNotFound) {
+			if _, err := s.GetJob(ctx, "other", "a"); !errors.Is(err, job.ErrNotFound) {
 				t.Fatalf("job visible through another environment: %v", err)
 			}
 
 			code, end := 0, at.Add(time.Minute)
-			must(true)(s.FinishJob(ctx, "env", "a", domain.JobResult{State: domain.JobExited, ExitCode: &code, StartedAt: &at, FinishedAt: &end, StdoutBytes: 9}))
+			must(true)(s.FinishJob(ctx, "env", "a", job.Result{State: job.Exited, ExitCode: &code, StartedAt: &at, FinishedAt: &end, StdoutBytes: 9}))
 			// Terminal states never change.
-			must(false)(s.FinishJob(ctx, "env", "a", domain.JobResult{State: domain.JobLost}))
+			must(false)(s.FinishJob(ctx, "env", "a", job.Result{State: job.Lost}))
 			must(false)(s.RequestJobCancel(ctx, "env", "a", at))
 			must(false)(s.SetJobExec(ctx, "env", "a", "late"))
-			job, err = s.GetJob(ctx, "env", "a")
-			if err != nil || job.State != domain.JobExited || job.ExitCode == nil || *job.ExitCode != 0 || !job.FinishedAt.Equal(end) || job.StdoutBytes != 9 || job.ExecID != "exec" {
-				t.Fatalf("%+v %v", job, err)
+			j, err = s.GetJob(ctx, "env", "a")
+			if err != nil || j.State != job.Exited || j.ExitCode == nil || *j.ExitCode != 0 || !j.FinishedAt.Equal(end) || j.StdoutBytes != 9 || j.ExecID != "exec" {
+				t.Fatalf("%+v %v", j, err)
 			}
 			jobs, err := s.ListJobs(ctx, "env")
 			if err != nil || len(jobs) != 2 || jobs[0].ID != "b" {
@@ -132,7 +132,7 @@ func TestSQLStore_JobsMigration(t *testing.T) {
 
 	db, s = open() // migrating again is harmless
 	defer func() { _ = db.Close() }()
-	if job, err := s.GetJob(t.Context(), "env", "job"); err != nil || job.State != domain.JobStarting {
-		t.Fatalf("%+v %v", job, err)
+	if j, err := s.GetJob(t.Context(), "env", "job"); err != nil || j.State != job.Starting {
+		t.Fatalf("%+v %v", j, err)
 	}
 }

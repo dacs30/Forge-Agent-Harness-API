@@ -15,40 +15,40 @@ import (
 	"github.com/docker/docker/client"
 
 	"haas/internal/adapters/docker/jobproto"
-	"haas/internal/domain"
+	"haas/internal/job"
 )
 
 func TestJudgeJob(t *testing.T) {
 	code := func(n int) *int { return &n }
-	running := &jobproto.Status{State: domain.JobRunning, StartedMS: 1}
-	exited := &jobproto.Status{State: domain.JobExited, ExitCode: code(3), StartedMS: 1, FinishedMS: 5}
+	running := &jobproto.Status{State: jobproto.Running, StartedMS: 1}
+	exited := &jobproto.Status{State: jobproto.Exited, ExitCode: code(3), StartedMS: 1, FinishedMS: 5}
 	for _, tc := range []struct {
 		name           string
 		known, running bool
 		exit           int
 		status         *jobproto.Status
-		want           domain.JobState
+		want           job.State
 	}{
-		{"alive, no status yet", true, true, 0, nil, domain.JobStarting},
-		{"alive", true, true, 0, running, domain.JobRunning},
-		{"alive but file claims exit", true, true, 0, exited, domain.JobRunning},
-		{"start failed, still exiting", true, true, 0, &jobproto.Status{State: domain.JobFailed}, domain.JobStarting},
-		{"ended", true, false, 3, exited, domain.JobExited},
-		{"ended, Docker forgot", false, false, 0, exited, domain.JobExited},
-		{"forged exit code", true, false, 137, exited, domain.JobLost},
-		{"supervisor killed", true, false, 137, running, domain.JobLost},
-		{"supervisor killed, Docker forgot", false, false, 0, running, domain.JobLost},
-		{"no evidence", false, false, 0, nil, domain.JobLost},
-		{"status file deleted", true, false, 0, nil, domain.JobLost},
-		{"status never written", true, false, jobproto.ExitNotRun, nil, domain.JobFailed},
-		{"command not found", true, false, jobproto.ExitNotRun, &jobproto.Status{State: domain.JobFailed, Reason: "<b>injected</b>"}, domain.JobFailed},
-		{"cancelled before it ran", true, false, jobproto.ExitNotRun, &jobproto.Status{State: domain.JobCancelled}, domain.JobCancelled},
+		{"alive, no status yet", true, true, 0, nil, job.Starting},
+		{"alive", true, true, 0, running, job.Running},
+		{"alive but file claims exit", true, true, 0, exited, job.Running},
+		{"start failed, still exiting", true, true, 0, &jobproto.Status{State: jobproto.Failed}, job.Starting},
+		{"ended", true, false, 3, exited, job.Exited},
+		{"ended, Docker forgot", false, false, 0, exited, job.Exited},
+		{"forged exit code", true, false, 137, exited, job.Lost},
+		{"supervisor killed", true, false, 137, running, job.Lost},
+		{"supervisor killed, Docker forgot", false, false, 0, running, job.Lost},
+		{"no evidence", false, false, 0, nil, job.Lost},
+		{"status file deleted", true, false, 0, nil, job.Lost},
+		{"status never written", true, false, jobproto.ExitNotRun, nil, job.Failed},
+		{"command not found", true, false, jobproto.ExitNotRun, &jobproto.Status{State: jobproto.Failed, Reason: "<b>injected</b>"}, job.Failed},
+		{"cancelled before it ran", true, false, jobproto.ExitNotRun, &jobproto.Status{State: jobproto.Cancelled}, job.Cancelled},
 	} {
 		got := judge(tc.known, tc.running, tc.exit, tc.status)
-		if got.State != tc.want || (got.ExitCode != nil) != (tc.want == domain.JobExited) || got.Error == "<b>injected</b>" {
+		if got.State != tc.want || (got.ExitCode != nil) != (tc.want == job.Exited) || got.Error == "<b>injected</b>" {
 			t.Errorf("%s: %+v", tc.name, got)
 		}
-		if (tc.want == domain.JobLost || tc.want == domain.JobFailed) && got.Error == "" {
+		if (tc.want == job.Lost || tc.want == job.Failed) && got.Error == "" {
 			t.Errorf("%s: unexplained", tc.name)
 		}
 	}
@@ -56,7 +56,7 @@ func TestJudgeJob(t *testing.T) {
 
 func TestSupervisorCommandKeepsArgumentsSeparate(t *testing.T) {
 	command := []string{"-id=x", "; rm -rf /", "$(id)", ""}
-	got := supervisorCommand(domain.JobSpec{ID: "job_1", Command: command, WorkingDir: "/a b", Timeout: time.Minute, LogMaxBytes: 8 << 20, Prune: []string{"a", "b"}})
+	got := supervisorCommand(job.Spec{ID: "job_1", Command: command, WorkingDir: "/a b", Timeout: time.Minute, LogMaxBytes: 8 << 20, Prune: []string{"a", "b"}})
 	i := slices.Index(got, "--")
 	if i < 0 || !slices.Equal(got[i+1:], command) || got[2] != "-id=job_1" || !slices.Contains(got, "-segment=1048576") || !slices.Contains(got, "-dir=/a b") {
 		t.Fatalf("%q", got)
@@ -114,7 +114,7 @@ func TestJobReadsNeverUseArchiveCopy(t *testing.T) {
 	}
 	e := &Engine{client: cli}
 	// The job is alive according to Docker, even though its status is unreadable.
-	if o, err := e.InspectJob(t.Context(), "c", "job_1", "job"); err != nil || o.State != domain.JobStarting || o.Unstarted {
+	if o, err := e.InspectJob(t.Context(), "c", "job_1", "job"); err != nil || o.State != job.Starting || o.Unstarted {
 		t.Fatalf("%+v %v", o, err)
 	}
 	if _, err := e.ReadJobLog(t.Context(), "c", "job_1", "stdout", 0, 10); err == nil {

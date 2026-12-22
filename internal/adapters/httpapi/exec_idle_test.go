@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 )
 
 func TestSilentRESTExec(t *testing.T) {
@@ -27,7 +27,9 @@ func TestSilentRESTExec(t *testing.T) {
 				}
 				reader, writer := io.Pipe()
 				defer func() { _ = writer.Close() }()
-				e.(*engine.MockEngine).ExecFn = func(context.Context, string, domain.ExecRequest) (io.ReadCloser, error) { return reader, nil }
+				e.(*engine.MockEngine).ExecFn = func(context.Context, string, execution.Request) (execution.Process, error) {
+					return &engine.MockProcess{Stdout: reader}, nil
+				}
 				router := app.NewHandler(s, e, l, cfg, mgr)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()

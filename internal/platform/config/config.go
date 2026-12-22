@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"haas/internal/environment"
+	"haas/internal/job"
 )
 
 type Config struct {
@@ -32,32 +33,7 @@ type Config struct {
 	MCPListenAddr string // e.g. ":8091"
 	MCPRESTURL    string // URL the MCP server uses to call the REST API (default: derived from ListenAddr)
 
-	Jobs JobLimits
-}
-
-// JobLimits bounds background jobs per environment.
-type JobLimits struct {
-	MaxConcurrent int
-	Retention     int   // finished jobs kept
-	LogMaxMB      int64 // retained log per stream, per job
-	CancelGrace   time.Duration
-}
-
-// WithDefaults replaces unset and invalid limits: jobs are never unbounded.
-func (l JobLimits) WithDefaults() JobLimits {
-	if l.MaxConcurrent <= 0 {
-		l.MaxConcurrent = 4
-	}
-	if l.Retention <= 0 {
-		l.Retention = 20
-	}
-	if l.LogMaxMB <= 0 || l.LogMaxMB > 1024 {
-		l.LogMaxMB = 4
-	}
-	if l.CancelGrace <= 0 {
-		l.CancelGrace = 10 * time.Second
-	}
-	return l
+	Jobs job.Limits
 }
 
 func Load() *Config {
@@ -85,7 +61,7 @@ func Load() *Config {
 		DBURL:                envOrDefault("HAAS_DB_URL", ""),
 		MCPListenAddr:        envOrDefault("HAAS_MCP_LISTEN_ADDR", ":8091"),
 		MCPRESTURL:           envOrDefault("HAAS_MCP_REST_URL", ""),
-		Jobs: JobLimits{
+		Jobs: job.Limits{
 			MaxConcurrent: int(envOrDefaultInt("HAAS_JOB_MAX_CONCURRENT", 0)),
 			Retention:     int(envOrDefaultInt("HAAS_JOB_RETENTION", 0)),
 			LogMaxMB:      envOrDefaultInt("HAAS_JOB_LOG_MAX_MB", 0),

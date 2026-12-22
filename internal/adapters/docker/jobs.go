@@ -18,11 +18,10 @@ import (
 
 	"haas/internal/adapters/docker/jobproto"
 	"haas/internal/adapters/docker/supervisor"
-	"haas/internal/domain"
-	"haas/internal/engine"
+	"haas/internal/job"
 )
 
-func (e *Engine) CreateJob(ctx context.Context, containerID string, spec domain.JobSpec) (string, error) {
+func (e *Engine) CreateJob(ctx context.Context, containerID string, spec job.Spec) (string, error) {
 	// Reinstalling every time needs no record of which containers have it, and
 	// repairs a damaged copy. Running supervisors keep their own.
 	if err := e.installSupervisor(ctx, containerID, spec.ID); err != nil {
@@ -61,7 +60,7 @@ func (e *Engine) installSupervisor(ctx context.Context, containerID, jobID strin
 }
 
 // supervisorCommand passes the command as separate arguments: no shell sees it.
-func supervisorCommand(spec domain.JobSpec) []string {
+func supervisorCommand(spec job.Spec) []string {
 	return append([]string{
 		jobproto.Supervisor, "run",
 		"-id=" + spec.ID, // first, for the supervisor's probe
@@ -106,7 +105,7 @@ func (e *Engine) StartJob(ctx context.Context, execID string) error {
 		return nil
 	}
 	if ctx.Err() == nil && !client.IsErrConnectionFailed(err) && isDaemonResponse(err) {
-		return fmt.Errorf("%w: %w", engine.ErrJobNotStarted, err)
+		return fmt.Errorf("%w: %w", job.ErrNotStarted, err)
 	}
 	return fmt.Errorf("job exec start: %w", err)
 }
@@ -123,18 +122,18 @@ const (
 	errStartRejected   = "the container could not start the supervisor; it may be at its process limit"
 )
 
-func (e *Engine) InspectJob(ctx context.Context, containerID, jobID, execID string) (engine.JobObservation, error) {
+func (e *Engine) InspectJob(ctx context.Context, containerID, jobID, execID string) (job.Observation, error) {
 	// Ask Docker first: if the supervisor has exited, its status file is final.
 	exec, err := e.client.ContainerExecInspect(ctx, execID)
 	known := err == nil
 	if err != nil && !errdefs.IsNotFound(err) {
-		return engine.JobObservation{}, fmt.Errorf("job exec inspect: %w", err)
+		return job.Observation{}, fmt.Errorf("job exec inspect: %w", err)
 	}
 	if known && !exec.Running && exec.Pid == 0 {
 		if exec.ExitCode != 0 {
-			return observed(nil, domain.JobFailed, errStartRejected), nil
+			return observed(nil, job.Failed, errStartRejected), nil
 		}
-		return engine.JobObservation{JobResult: domain.JobResult{State: domain.JobStarting}, Unstarted: true}, nil
+		return job.Observation{Result: job.Result{State: job.Starting}, Unstarted: true}, nil
 	}
 	status, err := e.readJobStatus(ctx, containerID, jobID)
 	if err != nil {
@@ -143,17 +142,17 @@ func (e *Engine) InspectJob(ctx context.Context, containerID, jobID, execID stri
 			// Docker still vouches that the job is alive.
 			return judge(true, true, 0, nil), nil
 		}
-		return engine.JobObservation{}, err
+		return job.Observation{}, err
 	}
-	if !known && (status == nil || !status.State.Terminal()) {
+	if !known && (status == nil || !status.State.Final()) {
 		// Docker forgets finished execs after minutes, and all execs when it
 		// restarts with live-restore. Look for the supervisor itself.
 		alive, err := e.probeJob(ctx, containerID, jobID)
 		if err != nil {
-			return engine.JobObservation{}, err
+			return job.Observation{}, err
 		}
 		if status, err = e.readJobStatus(ctx, containerID, jobID); err != nil {
-			return engine.JobObservation{}, err
+			return job.Observation{}, err
 		}
 		exec.Running = alive
 	}
@@ -161,46 +160,46 @@ func (e *Engine) InspectJob(ctx context.Context, containerID, jobID, execID stri
 }
 
 // judge combines Docker's view of the supervisor with its untrusted status.
-func judge(known, running bool, exitCode int, status *jobproto.Status) engine.JobObservation {
+func judge(known, running bool, exitCode int, status *jobproto.Status) job.Observation {
 	switch {
 	case running:
 		// Even if the file says otherwise, the job is not over. If it has no
 		// start time, the command has not run and may never do so.
 		if status == nil || status.StartedMS == 0 {
-			return observed(status, domain.JobStarting, "")
+			return observed(status, job.Starting, "")
 		}
-		return observed(status, domain.JobRunning, "")
+		return observed(status, job.Running, "")
 	case known && status == nil && exitCode == jobproto.ExitNotRun:
-		return observed(nil, domain.JobFailed, errStatusUnwritten)
-	case status == nil || !status.State.Terminal():
-		return observed(status, domain.JobLost, errSupervisorGone)
+		return observed(nil, job.Failed, errStatusUnwritten)
+	case status == nil || !status.State.Final():
+		return observed(status, job.Lost, errSupervisorGone)
 	case known && exitCode != status.ProcessExitCode():
-		return observed(status, domain.JobLost, errInconsistent)
+		return observed(status, job.Lost, errInconsistent)
 	}
-	return observed(status, status.State, "")
+	return observed(status, job.State(status.State), "")
 }
 
-func observed(status *jobproto.Status, state domain.JobState, message string) engine.JobObservation {
-	r := domain.JobResult{State: state, Error: message}
+func observed(status *jobproto.Status, state job.State, message string) job.Observation {
+	r := job.Result{State: state, Error: message}
 	if status == nil {
-		return engine.JobObservation{JobResult: r}
+		return job.Observation{Result: r}
 	}
 	r.StdoutBytes, r.StderrBytes = status.Stdout.End, status.Stderr.End
 	if status.StartedMS > 0 {
 		t := time.UnixMilli(status.StartedMS)
 		r.StartedAt = &t
 	}
-	if state.Terminal() && state != domain.JobLost {
+	if state.Terminal() && state != job.Lost {
 		r.ExitCode, r.Signal = status.ExitCode, status.Signal
 		if status.FinishedMS > 0 {
 			t := time.UnixMilli(status.FinishedMS)
 			r.FinishedAt = &t
 		}
-		if state == domain.JobFailed {
+		if state == job.Failed {
 			r.Error = failureMessage(status.Reason)
 		}
 	}
-	return engine.JobObservation{JobResult: r}
+	return job.Observation{Result: r}
 }
 
 func failureMessage(reason string) string {
@@ -357,17 +356,18 @@ func (e *Engine) CancelJob(ctx context.Context, containerID, jobID string) error
 	return nil
 }
 
-func (e *Engine) ReadJobLog(ctx context.Context, containerID, jobID, stream string, offset int64, limit int) (domain.JobLogChunk, error) {
+func (e *Engine) ReadJobLog(ctx context.Context, containerID, jobID, stream string, offset int64, limit int) (job.LogChunk, error) {
 	b, code, err := e.runSupervisor(ctx, containerID, jobproto.LogHeaderSize+limit,
 		"logs", jobID, stream, strconv.FormatInt(offset, 10), strconv.Itoa(limit))
 	if err != nil {
-		return domain.JobLogChunk{}, fmt.Errorf("read job log: %w", err)
+		return job.LogChunk{}, fmt.Errorf("read job log: %w", err)
 	}
 	if code == jobproto.ExitNoStatus {
-		return domain.JobLogChunk{Offset: offset}, nil
+		return job.LogChunk{Offset: offset}, nil
 	}
 	if code != 0 {
-		return domain.JobLogChunk{}, fmt.Errorf("read job log: exit code %d", code)
+		return job.LogChunk{}, fmt.Errorf("read job log: exit code %d", code)
 	}
-	return jobproto.DecodeLog(b, offset)
+	chunk, err := jobproto.DecodeLog(b, offset)
+	return job.LogChunk(chunk), err
 }

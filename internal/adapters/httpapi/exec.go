@@ -1,116 +1,82 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"time"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
-	"haas/internal/domain"
-	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/platform/auth"
-	"haas/internal/platform/telemetry"
-	"haas/internal/service"
 )
 
 type ExecHandler struct {
-	service *service.ExecService
+	envs    *environment.Service
+	service *execution.Service
 }
 
-func NewExecHandler(svc *service.ExecService) *ExecHandler {
-	return &ExecHandler{service: svc}
+func NewExecHandler(envs *environment.Service, svc *execution.Service) *ExecHandler {
+	return &ExecHandler{envs: envs, service: svc}
 }
 
+// ExecEvent is one line of the response to a command. Stream is "stdout",
+// "stderr", or "exit" with the exit code as Data.
+type ExecEvent struct {
+	Stream string `json:"stream"`
+	Data   string `json:"data"`
+}
+
+// Exec runs a command and streams its output as newline-delimited JSON.
+// POST /v1/environments/{id}/exec
 func (h *ExecHandler) Exec(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	userID := auth.UserIDFromContext(r.Context())
-
-	target, err := h.service.PrepareExec(r.Context(), id, userID)
+	env, err := h.envs.Running(r.Context(), chi.URLParam(r, "id"), auth.UserIDFromContext(r.Context()))
 	if err != nil {
-		writePrepareExecError(w, err)
+		writeRunningEnvironmentError(w, err)
 		return
 	}
-
-	var req domain.ExecRequest
+	var req execution.Request
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	// Apply timeout
-	ctx := r.Context()
-	if req.TimeoutSeconds > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(req.TimeoutSeconds)*time.Second)
-		defer cancel()
-	}
-
-	ctx, span := telemetry.Start(ctx, "service.exec")
-	defer span.End()
-	var exitCode int
-	var known bool
-	failed := true
-	if len(req.Command) > 0 {
-		defer func() { telemetry.Execution(ctx, exitCode, known, failed) }()
-	}
-	session, err := h.service.StartExec(ctx, r.Context(), target, req)
-	if err != nil {
-		writeStartExecError(w, err)
-		return
-	}
-	defer session.Reader.Close()
-
-	// Stream NDJSON response
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "streaming not supported")
 		return
 	}
-
-	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Transfer-Encoding", "chunked")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-
-	encoder := json.NewEncoder(w)
-
-	err = engine.DemuxDockerStream(session.Reader, func(stream string, data []byte) error {
-		event := domain.ExecEvent{
-			Stream: stream,
-			Data:   string(data),
-		}
-		if err := encoder.Encode(event); err != nil {
-			return err
-		}
-		flusher.Flush()
-		return nil
-	})
-
-	if err != nil {
-		h.service.LogStreamError(session, err)
-	}
-
-	// Get exit code
-	failed = err != nil
-	exitCode, known = h.service.ExitCode(ctx, session)
-	if known {
-		event := domain.ExecEvent{
-			Stream: "exit",
-			Data:   intToString(exitCode),
-		}
-		if err := encoder.Encode(event); err != nil {
-			failed = true
-		}
-		flusher.Flush()
+	if err := h.service.Run(r.Context(), env, req, &eventStream{w: w, flusher: flusher, encoder: json.NewEncoder(w)}); err != nil {
+		writeStartExecError(w, err)
 	}
 }
 
-func writePrepareExecError(w http.ResponseWriter, err error) {
+// eventStream writes the output of a command as newline-delimited JSON.
+type eventStream struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	encoder *json.Encoder
+}
+
+func (s *eventStream) Started() {
+	s.w.Header().Set("Content-Type", "application/x-ndjson")
+	s.w.Header().Set("Transfer-Encoding", "chunked")
+	s.w.Header().Set("Cache-Control", "no-cache")
+	s.w.WriteHeader(http.StatusOK)
+}
+
+func (s *eventStream) Write(stream string, data []byte) error {
+	if err := s.encoder.Encode(ExecEvent{Stream: stream, Data: string(data)}); err != nil {
+		return err
+	}
+	s.flusher.Flush()
+	return nil
+}
+
+func (s *eventStream) Exited(code int) error { return s.Write("exit", []byte(strconv.Itoa(code))) }
+
+func writeRunningEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
@@ -125,13 +91,9 @@ func writeStartExecError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
-	case errors.Is(err, service.ErrCommandRequired):
+	case errors.Is(err, execution.ErrCommandRequired):
 		writeError(w, http.StatusBadRequest, "command is required")
 	default:
 		writeError(w, http.StatusInternalServerError, "exec failed")
 	}
-}
-
-func intToString(i int) string {
-	return fmt.Sprintf("%d", i)
 }

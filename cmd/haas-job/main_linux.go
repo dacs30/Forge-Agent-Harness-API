@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"haas/internal/adapters/docker/jobproto"
-	"haas/internal/domain"
 )
 
 const (
@@ -130,19 +129,19 @@ func (s *supervisor) run(command []string) int {
 	s.stderr = &segmentLog{jobID: s.id, stream: "stderr", size: s.segmentSize, publish: publish}
 	// Never run a command whose outcome cannot be recorded.
 	if err := s.save(func(st *jobproto.Status) {
-		st.State, st.SegmentSize = domain.JobStarting, s.segmentSize
+		st.State, st.SegmentSize = jobproto.Starting, s.segmentSize
 	}); err != nil {
 		return jobproto.ExitNotRun
 	}
 	if s.cancelled() {
-		return s.finish(func(st *jobproto.Status) { st.State = domain.JobCancelled })
+		return s.finish(func(st *jobproto.Status) { st.State = jobproto.Cancelled })
 	}
 	pid, drained, err := s.start(command)
 	if err != nil {
-		return s.finish(func(st *jobproto.Status) { st.State, st.Reason = domain.JobFailed, failureReason(err) })
+		return s.finish(func(st *jobproto.Status) { st.State, st.Reason = jobproto.Failed, failureReason(err) })
 	}
 	started := time.Now()
-	_ = s.save(func(st *jobproto.Status) { st.State, st.StartedMS = domain.JobRunning, started.UnixMilli() })
+	_ = s.save(func(st *jobproto.Status) { st.State, st.StartedMS = jobproto.Running, started.UnixMilli() })
 
 	outcome, exit := s.supervise(pid, started, childExit)
 
@@ -180,12 +179,12 @@ func (s *supervisor) cancelled() bool {
 }
 
 // supervise returns once every process of the job is gone.
-func (s *supervisor) supervise(pid int, started time.Time, childExit <-chan os.Signal) (outcome domain.JobState, exit syscall.WaitStatus) {
+func (s *supervisor) supervise(pid int, started time.Time, childExit <-chan os.Signal) (outcome jobproto.State, exit syscall.WaitStatus) {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	var exited bool
 	var killAt time.Time
-	stop := func(why domain.JobState) {
+	stop := func(why jobproto.State) {
 		outcome, killAt = why, time.Now().Add(s.grace)
 		terminateAll()
 	}
@@ -200,7 +199,7 @@ func (s *supervisor) supervise(pid int, started time.Time, childExit <-chan os.S
 			}
 			if err != nil { // ECHILD: as a subreaper, this means no descendants
 				if outcome == "" {
-					outcome = domain.JobExited
+					outcome = jobproto.Exited
 				}
 				return outcome, exit
 			}
@@ -217,11 +216,11 @@ func (s *supervisor) supervise(pid int, started time.Time, childExit <-chan os.S
 				killAll()
 			}
 		case exited:
-			stop(domain.JobExited) // clean up what the command left behind
+			stop(jobproto.Exited) // clean up what the command left behind
 		case s.cancelled():
-			stop(domain.JobCancelled)
+			stop(jobproto.Cancelled)
 		case s.timeout > 0 && time.Since(started) >= s.timeout:
-			stop(domain.JobTimedOut)
+			stop(jobproto.TimedOut)
 		}
 		if now := [2]jobproto.Log{s.stdout.state(), s.stderr.state()}; now != published {
 			published = now

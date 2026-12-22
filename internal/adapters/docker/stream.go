@@ -1,14 +1,14 @@
-package engine
+package docker
 
 import (
 	"encoding/binary"
 	"io"
 )
 
-// DemuxDockerStream reads Docker's multiplexed stream format and calls the
+// demux reads Docker's multiplexed stream format and calls the
 // handler for each chunk. The Docker stream header is 8 bytes:
 // [stream_type(1)][0(3)][size(4 big-endian)]
-func DemuxDockerStream(reader io.Reader, handler func(stream string, data []byte) error) error {
+func demux(reader io.Reader, handler func(stream string, data []byte) error) error {
 	header := make([]byte, 8)
 	for {
 		_, err := io.ReadFull(reader, header)

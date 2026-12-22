@@ -54,6 +54,15 @@ func (s *Service) Running(ctx context.Context, id, userID string) (*Environment,
 	return env, nil
 }
 
+// Use protects env from idle expiry until release is called. It fails with
+// ErrNotRunning if env is being removed.
+func (s *Service) Use(env *Environment) (release func(), err error) {
+	if release = s.repo.BeginCommand(env.ID); release == nil {
+		return nil, ErrNotRunning
+	}
+	return release, nil
+}
+
 // Touch records that env was used now. Failing to do so only shortens its idle
 // period, so the error is logged and not returned.
 func (s *Service) Touch(ctx context.Context, env *Environment) {
