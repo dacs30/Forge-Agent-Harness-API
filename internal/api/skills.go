@@ -9,6 +9,7 @@ import (
 	"haas/internal/auth"
 	"haas/internal/service"
 	"haas/internal/store"
+	"haas/internal/supervisor"
 )
 
 type SkillsHandler struct {
@@ -142,6 +143,8 @@ func writeSkillError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid skill archive: expected a gzip-compressed tar")
 	case errors.Is(err, service.ErrSkillTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "skill archive too large")
+	case errors.Is(err, supervisor.ErrUnavailable):
+		writeError(w, http.StatusNotImplemented, supervisor.ErrUnavailable.Error())
 	case errors.Is(err, service.ErrGetEnvironment):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
 	default:

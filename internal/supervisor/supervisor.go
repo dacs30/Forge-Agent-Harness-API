@@ -9,7 +9,7 @@ import (
 //go:embed assets
 var assets embed.FS
 
-var ErrUnavailable = errors.New("no job supervisor for this platform; build the server with make build and use a linux/amd64 or linux/arm64 Docker daemon")
+var ErrUnavailable = errors.New("no container helper for this platform; build the server with make build and use a linux/amd64 or linux/arm64 Docker daemon")
 
 // Binary returns the static supervisor executable for a Linux architecture.
 func Binary(arch string) ([]byte, error) {

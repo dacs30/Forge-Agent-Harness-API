@@ -87,7 +87,7 @@ func (m *MockEngine) ListFiles(ctx context.Context, containerID string, path str
 	return nil, nil
 }
 
-func (m *MockEngine) ReadFile(ctx context.Context, containerID string, path string) (io.ReadCloser, error) {
+func (m *MockEngine) ReadFile(ctx context.Context, containerID, path string, _ int64) (io.ReadCloser, error) {
 	if m.ReadFileFn != nil {
 		return m.ReadFileFn(ctx, containerID, path)
 	}

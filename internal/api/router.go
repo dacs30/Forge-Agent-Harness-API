@@ -35,7 +35,7 @@ func NewRouter(s store.Store, e engine.Engine, logger *slog.Logger, cfg *config.
 	execHandler := NewExecHandler(execService)
 	execWSHandler := NewExecWSHandler(s, e, logger)
 	jobsHandler := NewJobsHandler(service.NewJobService(s, e, logger, cfg))
-	fileService := service.NewFileService(s, e, logger, cfg.MaxFileUploadMB<<20)
+	fileService := service.NewFileService(s, e, logger, cfg.MaxFileUploadMB<<20, cfg.MaxFileDownloadMB<<20)
 	filesHandler := NewFilesHandler(fileService)
 	snapshotService := service.NewSnapshotService(s, e, logger)
 	snapshotHandler := NewSnapshotHandler(snapshotService)

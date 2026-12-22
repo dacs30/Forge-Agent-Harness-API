@@ -24,7 +24,7 @@ func TestFileService_ListFiles_SanitizesPathBeforeEngineCall(t *testing.T) {
 			gotPath = path
 			return []domain.FileInfo{{Name: "passwd", Path: path}}, nil
 		},
-	}, testLogger(), 1024)
+	}, testLogger(), 1024, 1024)
 
 	if _, err := svc.ListFiles(ctx, "env_test", "user", "../../etc"); err != nil {
 		t.Fatalf("list files: %v", err)
@@ -46,7 +46,7 @@ func TestFileService_ReadFile_ReturnsSanitizedPathAndOpenReader(t *testing.T) {
 			}
 			return io.NopCloser(strings.NewReader("hello")), nil
 		},
-	}, testLogger(), 1024)
+	}, testLogger(), 1024, 1024)
 
 	path, reader, err := svc.ReadFile(ctx, "env_test", "user", "tmp/example.txt")
 	if err != nil {
@@ -63,7 +63,7 @@ func TestFileService_WriteFile_ValidatesPathBeforeReadingBody(t *testing.T) {
 	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
-	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 1024)
+	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 1024, 1024)
 	err := svc.WriteFile(ctx, "env_test", "user", "bad\npath", errReader{})
 	if !errors.Is(err, ErrInvalidPath) {
 		t.Fatalf("expected ErrInvalidPath before body read, got %v", err)
@@ -75,7 +75,7 @@ func TestFileService_WriteFile_BodyLimit(t *testing.T) {
 	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
-	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 3)
+	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 3, 1024)
 	err := svc.WriteFile(ctx, "env_test", "user", "/tmp/file.txt", strings.NewReader("toolong"))
 	if !errors.Is(err, ErrReadRequestBody) {
 		t.Fatalf("expected ErrReadRequestBody, got %v", err)

@@ -42,8 +42,9 @@ type Engine interface {
 	// ListFiles returns file listing at the given path inside the container.
 	ListFiles(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error)
 
-	// ReadFile returns the contents of a file inside the container.
-	ReadFile(ctx context.Context, containerID string, path string) (io.ReadCloser, error)
+	// ReadFile returns the contents of a regular file of at most maxBytes inside
+	// the container. See the ErrFile errors.
+	ReadFile(ctx context.Context, containerID, path string, maxBytes int64) (io.ReadCloser, error)
 
 	// WriteFile writes content to a file inside the container.
 	WriteFile(ctx context.Context, containerID string, path string, content io.Reader) error

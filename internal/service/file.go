@@ -30,9 +30,10 @@ type FileService struct {
 	engine             engine.Engine
 	logger             *slog.Logger
 	maxFileUploadBytes int64
+	maxDownloadBytes   int64
 }
 
-func NewFileService(s store.Store, e engine.Engine, logger *slog.Logger, maxFileUploadBytes int64) *FileService {
+func NewFileService(s store.Store, e engine.Engine, logger *slog.Logger, maxFileUploadBytes, maxDownloadBytes int64) *FileService {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -41,6 +42,7 @@ func NewFileService(s store.Store, e engine.Engine, logger *slog.Logger, maxFile
 		engine:             e,
 		logger:             logger,
 		maxFileUploadBytes: maxFileUploadBytes,
+		maxDownloadBytes:   maxDownloadBytes,
 	}
 }
 
@@ -82,10 +84,10 @@ func (s *FileService) ReadFile(ctx context.Context, envID, userID, rawPath strin
 		return "", nil, ErrInvalidPath
 	}
 
-	reader, err := s.engine.ReadFile(ctx, env.ContainerID, path)
+	reader, err := s.engine.ReadFile(ctx, env.ContainerID, path, s.maxDownloadBytes)
 	if err != nil {
 		s.logger.Error("read file failed", "error", err, "env_id", env.ID, "path", path)
-		return "", nil, fmt.Errorf("%w: %v", ErrReadFile, err)
+		return "", nil, fmt.Errorf("%w: %w", ErrReadFile, err)
 	}
 
 	s.updateLastUsed(ctx, env)

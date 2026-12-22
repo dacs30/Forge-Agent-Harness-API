@@ -10,8 +10,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"haas/internal/auth"
+	"haas/internal/engine"
 	"haas/internal/service"
 	"haas/internal/store"
+	"haas/internal/supervisor"
 )
 
 type FilesHandler struct {
@@ -98,6 +100,16 @@ func writeReadFileError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "path query parameter is required")
 	case errors.Is(err, service.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
+	case errors.Is(err, engine.ErrFileNotFound):
+		writeError(w, http.StatusNotFound, "file not found")
+	case errors.Is(err, engine.ErrFileNotRegular):
+		writeError(w, http.StatusBadRequest, "path is not a regular file")
+	case errors.Is(err, engine.ErrFileTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "file is larger than the download limit")
+	case errors.Is(err, engine.ErrFileDenied):
+		writeError(w, http.StatusForbidden, "permission denied")
+	case errors.Is(err, supervisor.ErrUnavailable):
+		writeError(w, http.StatusNotImplemented, supervisor.ErrUnavailable.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to read file")
 	}

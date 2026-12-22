@@ -476,6 +476,11 @@ func TestJobs_Tampering(t *testing.T) {
 		t.Fatalf("sparse file: read %d bytes", len(out))
 	}
 	sh("rm " + log)
+	// A supervisor that was overwritten is replaced when it is next needed.
+	sh("echo broken > /.haas/supervisor")
+	if _, err := s.GetJobLogs(t.Context(), env, job.ID, apitypes.JobLogsOptions{}); err != nil {
+		t.Fatalf("overwritten supervisor: %v", err)
+	}
 	// Even a job that deletes HaaS's directory gets its result recorded.
 	job = s.wait(env, s.job(env, 0, "sh", "-c", "rm -rf /.haas; exit 4").ID)
 	wantExit(t, job, apitypes.JobExited, 4)
