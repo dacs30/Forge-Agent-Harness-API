@@ -43,69 +43,27 @@ graph TB
 ### Internal Architecture
 
 ```mermaid
-graph TD
-    Main["cmd/haas/main.go<br/>Bootstrap & Graceful Shutdown"]
+graph TB
+    Agent["Agents and services"] --> API
+    Agent --> MCP
+    MCP["MCP server<br/>adapters/mcpserver"] -->|HTTP| API["REST and WebSocket API<br/>adapters/httpapi"]
 
-    Main --> API
-    Main --> MCP
-    Main --> Lifecycle
-    Main --> Config
-    Main --> Engine
-
-    subgraph API["API Layer (internal/adapters/httpapi)"]
-        Router["Router & Middleware"]
-        EnvH["Environments Handler<br/>CRUD + tenant-admin"]
-        ExecH["Exec Handler<br/>Streaming NDJSON"]
-        FilesH["Files Handler<br/>List / Read / Write"]
-        SnapH["Snapshots Handler<br/>Create / List / Restore / Delete"]
-        Router --> EnvH
-        Router --> ExecH
-        Router --> FilesH
-        Router --> SnapH
+    subgraph Features["Features: rules and types"]
+        Lifecycle["lifecycle<br/>create, destroy, expire, reconcile"]
+        Execution["execution<br/>commands, terminals"]
+        Job["job<br/>background jobs"]
+        File["file"]
+        Skill["skill"]
+        Snapshot["snapshot"]
+        Environment["environment<br/>ownership, activity, quotas"]
     end
 
-    subgraph MCP["MCP Server (internal/adapters/mcpserver)"]
-        MCPSrv["MCP Server<br/>Streamable HTTP"]
-        Tools["Tool Handlers<br/>27 haas_* tools"]
-        Resources["Resource Handlers<br/>haas://environments"]
-        MCPClient["HaaS HTTP Client"]
-        MCPSrv --> Tools
-        MCPSrv --> Resources
-        Tools --> MCPClient
-        Resources --> MCPClient
-    end
-
-    subgraph Lifecycle["Lifecycle (internal/lifecycle)"]
-        Reaper["Reaper<br/>Background cleanup"]
-    end
-
-    subgraph Engine["Engine (internal/engine, internal/adapters/docker)"]
-        EngineI["Engine Interface"]
-        DockerE["DockerEngine"]
-        MockE["MockEngine"]
-        EngineI --> DockerE
-        EngineI --> MockE
-    end
-
-    subgraph Store["Store (internal/store, internal/adapters/storage)"]
-        StoreI["Store Interface"]
-        MemStore["MemoryStore"]
-        StoreI --> MemStore
-    end
-
-    Config["Config<br/>env vars"]
-
-    EnvH --> StoreI
-    EnvH --> EngineI
-    ExecH --> StoreI
-    ExecH --> EngineI
-    FilesH --> StoreI
-    FilesH --> EngineI
-    Reaper --> StoreI
-    Reaper --> EngineI
-    DockerE --> DockerD["Docker Daemon"]
-    MCPClient --> Router
+    API --> Features
+    Features -->|Runtime interfaces| Docker["adapters/docker"] --> Daemon["Docker daemon"]
+    Features -->|Repository interfaces| Storage["adapters/storage<br/>memory, SQLite, PostgreSQL"]
 ```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for a guide to the code.
 
 ### Container Lifecycle
 
@@ -751,20 +709,26 @@ haas/
 │   ├── haas-mcp/             # Standalone MCP server (stdio / SSE / HTTP)
 │   └── haas-job/             # Helper that runs inside containers (jobs, file reads)
 ├── internal/
-│   ├── domain/               # Core types (Environment, Job, Skill, Snapshot)
-│   ├── service/              # Use cases
-│   ├── lifecycle/            # Expiry of idle containers, reconciliation at startup
-│   ├── engine/, store/       # Interfaces that the adapters implement
+│   ├── environment/          # What an environment is, who may use it, quotas
+│   ├── lifecycle/            # Create, destroy, expire, reconcile at startup
+│   ├── execution/            # Commands and interactive terminals
+│   ├── job/                  # Background jobs
+│   ├── file/                 # File access
+│   ├── skill/                # Agent Skills library and installation
+│   ├── snapshot/             # Save and restore
 │   ├── adapters/
 │   │   ├── httpapi/          # REST and WebSocket handlers
 │   │   ├── mcpserver/        # MCP tools, resources and transports
 │   │   ├── docker/           # Container runtime
 │   │   └── storage/          # memory/ and sqlstore/ (SQLite, PostgreSQL)
 │   ├── platform/             # config, auth, telemetry
-│   └── app/                  # Connects everything and runs the server
+│   ├── app/                  # Connects everything and runs the server
+│   └── testkit/              # Test doubles and helpers
 ├── pkg/                      # Go SDK and public API types
 └── test/                     # Integration tests and test utilities
 ```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how the parts fit together and where to make common changes.
 
 ---
 
