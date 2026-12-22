@@ -6,8 +6,8 @@ import (
 	"syscall"
 	"testing"
 
+	"haas/internal/adapters/docker/jobproto"
 	"haas/internal/domain"
-	"haas/internal/jobproto"
 )
 
 func TestReadRegularIsBounded(t *testing.T) {

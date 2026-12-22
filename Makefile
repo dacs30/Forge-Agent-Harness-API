@@ -7,7 +7,7 @@ BINARY_MCP=haas-mcp
 supervisor:
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags='-s -w' \
-			-o internal/supervisor/assets/haas-job-linux-$$arch ./cmd/haas-job || exit 1; \
+			-o internal/adapters/docker/supervisor/assets/haas-job-linux-$$arch ./cmd/haas-job || exit 1; \
 	done
 
 build: supervisor

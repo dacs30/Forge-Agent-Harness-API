@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
 )
 
 func TestExecService_PrepareExec_NotFound(t *testing.T) {
-	svc := NewExecService(store.NewMemoryStore(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
+	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
 
 	_, err := svc.PrepareExec(context.Background(), "env_missing", "user")
 	if !errors.Is(err, store.ErrNotFound) {
@@ -23,7 +24,7 @@ func TestExecService_PrepareExec_NotFound(t *testing.T) {
 
 func TestExecService_StartExec_CommandRequired(t *testing.T) {
 	target := &ExecTarget{env: &domain.Environment{ID: "env_test"}}
-	svc := NewExecService(store.NewMemoryStore(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
+	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{}, testLogger())
 
 	_, err := svc.StartExec(context.Background(), context.Background(), target, domain.ExecRequest{})
 	if !errors.Is(err, ErrCommandRequired) {
@@ -39,7 +40,7 @@ func (*touchFailStore) Touch(context.Context, string, string) error {
 
 func TestExecService_StartExec_LastUsedUpdateFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 	svc := NewExecService(&touchFailStore{Store: mem}, &engine.MockEngine{
 		ExecFn: func(context.Context, string, domain.ExecRequest) (io.ReadCloser, error) {
@@ -59,7 +60,7 @@ func TestExecService_StartExec_LastUsedUpdateFailureIsBestEffort(t *testing.T) {
 }
 
 func TestExecService_ExitCode(t *testing.T) {
-	svc := NewExecService(store.NewMemoryStore(10*time.Minute, 60*time.Minute), &engine.MockEngine{
+	svc := NewExecService(memory.New(10*time.Minute, 60*time.Minute), &engine.MockEngine{
 		ExecExitCodeFn: func(_ context.Context, execID string) (int, error) {
 			if execID != "exec-test" {
 				t.Fatalf("execID: want exec-test, got %q", execID)

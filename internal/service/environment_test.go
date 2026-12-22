@@ -9,9 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"haas/internal/config"
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
 	"haas/internal/store"
 )
 
@@ -31,7 +32,7 @@ func testLogger() *slog.Logger {
 
 func TestEnvironmentService_CreateEnvironment_RollsBackStoreOnCreateContainerFailure(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	svc := NewEnvironmentService(mem, &engine.MockEngine{
 		CreateContainerFn: func(context.Context, *domain.Environment) (string, error) {
 			return "", errors.New("boom")
@@ -56,7 +57,7 @@ func TestEnvironmentService_FailedRemovalSchedulesRetry(t *testing.T) {
 	for _, operation := range []string{"destroy", "startup rollback"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
-			mem := store.NewMemoryStore(time.Hour, time.Hour)
+			mem := memory.New(time.Hour, time.Hour)
 			mock := &engine.MockEngine{
 				StopContainerFn: func(context.Context, string) error { return errors.New("docker unavailable") },
 			}
@@ -88,7 +89,7 @@ func TestEnvironmentService_FailedRemovalSchedulesRetry(t *testing.T) {
 
 func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	if err := mem.CreateSnapshot(ctx, &domain.Snapshot{
 		ID:        "snap_test123",
 		TenantID:  "tenant",
@@ -123,7 +124,7 @@ func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *t
 
 func TestEnvironmentService_CreateEnvironment_RunningUpdateFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	svc := NewEnvironmentService(&updateFailStore{Store: mem}, &engine.MockEngine{}, testLogger(), testConfig())
 
 	env, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine:latest"})
@@ -137,7 +138,7 @@ func TestEnvironmentService_CreateEnvironment_RunningUpdateFailureIsBestEffort(t
 
 func TestEnvironmentService_CreateEnvironment_InjectsRegisteredSkills(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 
 	// Register two skills for the user via the skill service.
 	cfg := testConfig()
@@ -168,7 +169,7 @@ func TestEnvironmentService_CreateEnvironment_InjectsRegisteredSkills(t *testing
 
 func TestEnvironmentService_CreateEnvironment_SkillInjectionFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 
 	cfg := testConfig()
 	cfg.SkillsDir = "/root/.claude/skills"

@@ -1,8 +1,8 @@
 # API parity
 
-HaaS exposes its operations on four surfaces. The REST API (`internal/api/router.go`) is the source of truth.
+HaaS exposes its operations on four surfaces. The REST API (`internal/adapters/httpapi/router.go`) is the source of truth.
 
-- **MCP**: `haas_*` tools served by `internal/mcpserver`.
+- **MCP**: `haas_*` tools served by `internal/adapters/mcpserver`.
 - **Go client**: methods on `sdk.Client` in `pkg/sdk`.
 - **Agent dispatcher**: `sdk.Tools()` definitions executed by `Client.Dispatch`.
 
@@ -81,10 +81,10 @@ A registered skill is installed into the user's later environments, so an agent 
 
 ## Adding an operation
 
-`internal/mcpserver/parity_test.go` compares the inventory with the live router, the registered tools, the exported client methods and this page. For a new route:
+`internal/adapters/mcpserver/parity_test.go` compares the inventory with the live router, the registered tools, the exported client methods and this page. For a new route:
 
 1. Add one line to `parityInventory`. Leave a column empty for an intentional gap and give the reason in the last column.
 2. Add the matching row to the table above.
 3. If a tool needs an argument the test does not know yet (such as a new kind of ID), add a sample to `sampleArgs`.
 
-To share a tool between the dispatcher and MCP, define it in `pkg/sdk` and add its name to `sdkTools` in `internal/mcpserver/tools_sdk.go`.
+To share a tool between the dispatcher and MCP, define it in `pkg/sdk` and add its name to `sdkTools` in `internal/adapters/mcpserver/tools_sdk.go`.

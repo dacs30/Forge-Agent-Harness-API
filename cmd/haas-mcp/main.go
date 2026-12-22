@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"haas/internal/mcpserver"
+	"haas/internal/adapters/mcpserver"
 )
 
 func parseMCPKeys(raw, fallback string) []string {

@@ -52,7 +52,7 @@ graph TD
     Main --> Config
     Main --> Engine
 
-    subgraph API["API Layer (internal/api)"]
+    subgraph API["API Layer (internal/adapters/httpapi)"]
         Router["Router & Middleware"]
         EnvH["Environments Handler<br/>CRUD + tenant-admin"]
         ExecH["Exec Handler<br/>Streaming NDJSON"]
@@ -64,7 +64,7 @@ graph TD
         Router --> SnapH
     end
 
-    subgraph MCP["MCP Server (internal/mcpserver)"]
+    subgraph MCP["MCP Server (internal/adapters/mcpserver)"]
         MCPSrv["MCP Server<br/>Streamable HTTP"]
         Tools["Tool Handlers<br/>27 haas_* tools"]
         Resources["Resource Handlers<br/>haas://environments"]
@@ -79,7 +79,7 @@ graph TD
         Reaper["Reaper<br/>Background cleanup"]
     end
 
-    subgraph Engine["Engine (internal/engine)"]
+    subgraph Engine["Engine (internal/engine, internal/adapters/docker)"]
         EngineI["Engine Interface"]
         DockerE["DockerEngine"]
         MockE["MockEngine"]
@@ -87,7 +87,7 @@ graph TD
         EngineI --> MockE
     end
 
-    subgraph Store["Store (internal/store)"]
+    subgraph Store["Store (internal/store, internal/adapters/storage)"]
         StoreI["Store Interface"]
         MemStore["MemoryStore"]
         StoreI --> MemStore
@@ -747,18 +747,23 @@ CI requires a reachable Docker daemon instead of skipping tests. The integration
 ```
 haas/
 ├── cmd/
-│   ├── haas/main.go          # REST API + embedded MCP server entry point
-│   └── haas-mcp/main.go      # Standalone MCP server (stdio / SSE / HTTP)
+│   ├── haas/                 # REST API + embedded MCP server
+│   ├── haas-mcp/             # Standalone MCP server (stdio / SSE / HTTP)
+│   └── haas-job/             # Helper that runs inside containers (jobs, file reads)
 ├── internal/
-│   ├── api/                  # HTTP handlers & middleware
-│   ├── config/               # Environment-variable config
-│   ├── domain/               # Core types (Environment, ExecRequest, etc.)
-│   ├── engine/               # Container runtime abstraction (Docker)
-│   ├── lifecycle/            # Reaper — automatic container cleanup
-│   ├── mcpserver/            # MCP server (tools, resources, auth, transports)
-│   └── store/                # State persistence (in-memory, SQLite, PostgreSQL)
-├── pkg/apitypes/             # Public request/response types for SDKs
-└── test/                     # Integration tests & test utilities
+│   ├── domain/               # Core types (Environment, Job, Skill, Snapshot)
+│   ├── service/              # Use cases
+│   ├── lifecycle/            # Expiry of idle containers, reconciliation at startup
+│   ├── engine/, store/       # Interfaces that the adapters implement
+│   ├── adapters/
+│   │   ├── httpapi/          # REST and WebSocket handlers
+│   │   ├── mcpserver/        # MCP tools, resources and transports
+│   │   ├── docker/           # Container runtime
+│   │   └── storage/          # memory/ and sqlstore/ (SQLite, PostgreSQL)
+│   ├── platform/             # config, auth, telemetry
+│   └── app/                  # Connects everything and runs the server
+├── pkg/                      # Go SDK and public API types
+└── test/                     # Integration tests and test utilities
 ```
 
 ---

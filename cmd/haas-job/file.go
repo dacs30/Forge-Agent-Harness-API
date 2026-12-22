@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"haas/internal/jobproto"
+	"haas/internal/adapters/docker/jobproto"
 )
 
 // cat writes a header and then the contents of one regular file. The size is

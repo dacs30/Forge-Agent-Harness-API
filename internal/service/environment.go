@@ -12,11 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"haas/internal/config"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
+	"haas/internal/platform/telemetry"
 	"haas/internal/store"
-	"haas/internal/telemetry"
 )
 
 var (

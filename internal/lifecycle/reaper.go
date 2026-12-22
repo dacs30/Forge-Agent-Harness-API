@@ -8,8 +8,8 @@ import (
 
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/telemetry"
 	"haas/internal/store"
-	"haas/internal/telemetry"
 )
 
 // JobActivity reports whether an environment has unfinished background jobs.

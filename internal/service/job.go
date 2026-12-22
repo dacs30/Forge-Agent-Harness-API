@@ -14,12 +14,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"haas/internal/config"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
+	"haas/internal/platform/telemetry"
 	"haas/internal/store"
-	"haas/internal/supervisor"
-	"haas/internal/telemetry"
 )
 
 var (
@@ -156,8 +155,8 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 		}
 		// Safe to log: it can name the supervisor, but never the command.
 		s.logger.Error("failed to start job", "error", err, "env_id", env.ID, "job_id", job.ID)
-		if errors.Is(err, supervisor.ErrUnavailable) {
-			return nil, supervisor.ErrUnavailable
+		if errors.Is(err, engine.ErrHelperUnavailable) {
+			return nil, engine.ErrHelperUnavailable
 		}
 		return nil, fmt.Errorf("%w: %v", ErrJobStart, err)
 	}

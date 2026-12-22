@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"haas/internal/api"
-	"haas/internal/auth"
-	"haas/internal/config"
-	"haas/internal/engine"
-	"haas/internal/store"
+	"haas/internal/adapters/docker"
+	"haas/internal/adapters/storage/memory"
+	"haas/internal/app"
+	"haas/internal/platform/auth"
+	"haas/internal/platform/config"
 	"haas/test/testutil"
 )
 
@@ -31,14 +31,14 @@ func setupServer(t *testing.T) http.Handler {
 	cfg.APIKeys = []string{integrationAPIKey}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	s := store.NewMemoryStore(cfg.IdleTimeout, cfg.MaxLifetime)
-	e, err := engine.NewDockerEngine(cfg, logger)
+	s := memory.New(cfg.IdleTimeout, cfg.MaxLifetime)
+	e, err := docker.New(cfg, logger)
 	if err != nil {
 		t.Fatalf("failed to create docker engine: %v", err)
 	}
 
 	authMgr := auth.New(cfg.APIKeys)
-	return api.NewRouter(s, e, logger, cfg, authMgr)
+	return app.NewHandler(s, e, logger, cfg, authMgr)
 }
 
 // authReq is a helper that creates a request pre-loaded with the test API key.

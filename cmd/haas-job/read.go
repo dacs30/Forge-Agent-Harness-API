@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"haas/internal/adapters/docker/jobproto"
 	"haas/internal/domain"
-	"haas/internal/jobproto"
 )
 
 // read serves the server's status and log reads. It runs in the container so

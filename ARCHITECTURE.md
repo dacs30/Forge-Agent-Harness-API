@@ -521,7 +521,7 @@ Internally, Docker's multiplexed stream (8-byte header per frame) is demuxed int
 
 ## Background Jobs
 
-`JobService` starts commands that outlive their request. A small static supervisor (`cmd/haas-job`), copied into the container and run by a detached exec, owns the process tree, the timeout and the bounded logs. The server keeps no job state in memory: it stores records and final results, and observes unfinished jobs through Docker and the supervisor's status file (`internal/jobproto`). See [docs/jobs.md](docs/jobs.md).
+`JobService` starts commands that outlive their request. A small static supervisor (`cmd/haas-job`), copied into the container and run by a detached exec, owns the process tree, the timeout and the bounded logs. The server keeps no job state in memory: it stores records and final results, and observes unfinished jobs through Docker and the supervisor's status file (`internal/adapters/docker/jobproto`). See [docs/jobs.md](docs/jobs.md).
 
 ---
 

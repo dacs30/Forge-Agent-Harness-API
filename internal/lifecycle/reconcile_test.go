@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
+	_ "modernc.org/sqlite"
+
+	"haas/internal/adapters/storage/memory"
+	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/domain"
 	"haas/internal/engine"
-	"haas/internal/store"
-	_ "modernc.org/sqlite"
 )
 
 type inventory struct {
@@ -37,12 +39,12 @@ func (i *inventory) StopContainer(_ context.Context, id string) error {
 func TestReconcileRestart(t *testing.T) {
 	ctx := t.Context()
 	path := t.TempDir() + "/restart.db"
-	open := func() (*store.SQLStore, *sql.DB) {
+	open := func() (*sqlstore.Store, *sql.DB) {
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := store.NewSQLStore(db, "sqlite", time.Hour, time.Hour)
+		s, err := sqlstore.New(db, "sqlite", time.Hour, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +93,7 @@ func TestReconcileRestart(t *testing.T) {
 }
 func TestReconcileTransientState(t *testing.T) {
 	ctx := t.Context()
-	s := store.NewMemoryStore(time.Hour, time.Hour)
+	s := memory.New(time.Hour, time.Hour)
 	if err := s.Create(ctx, &domain.Environment{ID: "env", ContainerID: "id", Status: domain.StatusRunning}); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func TestReconcileTransientState(t *testing.T) {
 
 func TestReconcileFailsClosed(t *testing.T) {
 	ctx := t.Context()
-	s := store.NewMemoryStore(time.Hour, time.Hour)
+	s := memory.New(time.Hour, time.Hour)
 	if err := s.Create(ctx, &domain.Environment{ID: "env", ContainerID: "id", Status: domain.StatusStopping}); err != nil {
 		t.Fatal(err)
 	}

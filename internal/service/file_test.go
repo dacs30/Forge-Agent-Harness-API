@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
-	"haas/internal/store"
 )
 
 func TestFileService_ListFiles_SanitizesPathBeforeEngineCall(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
 	var gotPath string
@@ -36,7 +36,7 @@ func TestFileService_ListFiles_SanitizesPathBeforeEngineCall(t *testing.T) {
 
 func TestFileService_ReadFile_ReturnsSanitizedPathAndOpenReader(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
 	svc := NewFileService(mem, &engine.MockEngine{
@@ -60,7 +60,7 @@ func TestFileService_ReadFile_ReturnsSanitizedPathAndOpenReader(t *testing.T) {
 
 func TestFileService_WriteFile_ValidatesPathBeforeReadingBody(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
 	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 1024, 1024)
@@ -72,7 +72,7 @@ func TestFileService_WriteFile_ValidatesPathBeforeReadingBody(t *testing.T) {
 
 func TestFileService_WriteFile_BodyLimit(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
 	svc := NewFileService(mem, &engine.MockEngine{}, testLogger(), 3, 1024)
@@ -92,7 +92,7 @@ func (errReader) Read([]byte) (int, error) {
 // flight. Recording the use must not undo that.
 func TestFileService_DoesNotReviveStoppingEnvironment(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 	expiry := time.Now()
 	stop := func() {

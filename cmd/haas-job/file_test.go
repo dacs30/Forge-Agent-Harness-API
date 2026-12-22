@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"haas/internal/jobproto"
+	"haas/internal/adapters/docker/jobproto"
 )
 
 func TestCat(t *testing.T) {
