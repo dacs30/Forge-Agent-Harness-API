@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/joho/godotenv"
 	_ "modernc.org/sqlite"
@@ -162,7 +164,12 @@ func openStore(cfg *config.Config, logger *slog.Logger) (store.Store, error) {
 	if strings.HasPrefix(cfg.DBURL, "postgres://") || strings.HasPrefix(cfg.DBURL, "postgresql://") {
 		driver = "pgx"
 		dsn = cfg.DBURL
-		logger.Info("using PostgreSQL store", "url", cfg.DBURL)
+		// Never log the URL: it can hold a password, also as a query parameter.
+		pg, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			return nil, errors.New("HAAS_DB_URL is not a valid PostgreSQL URL")
+		}
+		logger.Info("using PostgreSQL store", "host", pg.Host, "database", pg.Database)
 	} else {
 		driver = "sqlite"
 		dsn = strings.TrimPrefix(cfg.DBURL, "sqlite://")
