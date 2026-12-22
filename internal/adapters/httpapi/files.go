@@ -9,17 +9,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/file"
 	"haas/internal/platform/auth"
-	"haas/internal/service"
-	"haas/internal/store"
 )
 
 type FilesHandler struct {
-	service *service.FileService
+	service *file.Service
 }
 
-func NewFilesHandler(svc *service.FileService) *FilesHandler {
+func NewFilesHandler(svc *file.Service) *FilesHandler {
 	return &FilesHandler{service: svc}
 }
 
@@ -28,7 +27,7 @@ func (h *FilesHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	raw := r.URL.Query().Get("path")
 
-	files, err := h.service.ListFiles(r.Context(), id, userID, raw)
+	files, err := h.service.List(r.Context(), id, userID, raw)
 	if err != nil {
 		writeListFilesError(w, err)
 		return
@@ -42,7 +41,7 @@ func (h *FilesHandler) Read(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	raw := r.URL.Query().Get("path")
 
-	path, reader, err := h.service.ReadFile(r.Context(), id, userID, raw)
+	path, reader, err := h.service.Read(r.Context(), id, userID, raw)
 	if err != nil {
 		writeReadFileError(w, err)
 		return
@@ -64,7 +63,7 @@ func (h *FilesHandler) Write(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	raw := r.URL.Query().Get("path")
 
-	if err := h.service.WriteFile(r.Context(), id, userID, raw, r.Body); err != nil {
+	if err := h.service.Write(r.Context(), id, userID, raw, r.Body); err != nil {
 		writeWriteFileError(w, err)
 		return
 	}
@@ -74,15 +73,15 @@ func (h *FilesHandler) Write(w http.ResponseWriter, r *http.Request) {
 
 func writeListFilesError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
-	case errors.Is(err, service.ErrInvalidPath):
+	case errors.Is(err, file.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
-	case errors.Is(err, engine.ErrListingTooLarge):
+	case errors.Is(err, file.ErrListingTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "directory listing is too large")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to list files")
@@ -91,26 +90,26 @@ func writeListFilesError(w http.ResponseWriter, err error) {
 
 func writeReadFileError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
-	case errors.Is(err, service.ErrPathRequired):
+	case errors.Is(err, file.ErrPathRequired):
 		writeError(w, http.StatusBadRequest, "path query parameter is required")
-	case errors.Is(err, service.ErrInvalidPath):
+	case errors.Is(err, file.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
-	case errors.Is(err, engine.ErrFileNotFound):
+	case errors.Is(err, file.ErrNotFound):
 		writeError(w, http.StatusNotFound, "file not found")
-	case errors.Is(err, engine.ErrFileNotRegular):
+	case errors.Is(err, file.ErrNotRegular):
 		writeError(w, http.StatusBadRequest, "path is not a regular file")
-	case errors.Is(err, engine.ErrFileTooLarge):
+	case errors.Is(err, file.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "file is larger than the download limit")
-	case errors.Is(err, engine.ErrFileDenied):
+	case errors.Is(err, file.ErrDenied):
 		writeError(w, http.StatusForbidden, "permission denied")
-	case errors.Is(err, engine.ErrHelperUnavailable):
-		writeError(w, http.StatusNotImplemented, engine.ErrHelperUnavailable.Error())
+	case errors.Is(err, environment.ErrHelperUnavailable):
+		writeError(w, http.StatusNotImplemented, environment.ErrHelperUnavailable.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to read file")
 	}
@@ -118,17 +117,17 @@ func writeReadFileError(w http.ResponseWriter, err error) {
 
 func writeWriteFileError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
-	case errors.Is(err, service.ErrPathRequired):
+	case errors.Is(err, file.ErrPathRequired):
 		writeError(w, http.StatusBadRequest, "path query parameter is required")
-	case errors.Is(err, service.ErrInvalidPath):
+	case errors.Is(err, file.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
-	case errors.Is(err, service.ErrReadRequestBody):
+	case errors.Is(err, file.ErrReadBody):
 		writeError(w, http.StatusBadRequest, "failed to read request body")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to write file")

@@ -12,17 +12,20 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 func registerSkills(t *testing.T, s store.Store, userID string, names ...string) {
 	t.Helper()
-	svc := NewSkillService(s, &engine.MockEngine{}, testLogger(), "/skills", 10<<20)
+	svc := skill.NewService(environment.NewService(s, testkit.Logger()), s, &engine.MockEngine{}, testkit.Logger(), "/skills", 10<<20)
 	for _, name := range names {
-		archive := makeSkillTarGz(t, map[string]string{"SKILL.md": "x"})
-		if _, err := svc.RegisterSkill(t.Context(), "tenant", userID, name, bytes.NewReader(archive)); err != nil {
+		archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
+		if _, err := svc.Register(t.Context(), "tenant", userID, name, bytes.NewReader(archive)); err != nil {
 			t.Fatalf("register %s: %v", name, err)
 		}
 	}
@@ -32,7 +35,7 @@ func TestCreateEnvironment_SkillSelection(t *testing.T) {
 	quotaStores(t, func(t *testing.T, s store.Store) {
 		registerSkills(t, s, "user", "alpha", "beta", "gamma")
 		registerSkills(t, s, "other", "private")
-		if err := s.CreateSnapshot(t.Context(), &domain.Snapshot{ID: "snap", UserID: "user", TenantID: "tenant", ImageID: "image", CreatedAt: time.Now()}); err != nil {
+		if err := s.CreateSnapshot(t.Context(), &snapshot.Snapshot{ID: "snap", UserID: "user", TenantID: "tenant", ImageID: "image", CreatedAt: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 		cfg := testConfig()
@@ -54,7 +57,7 @@ func TestCreateEnvironment_SkillSelection(t *testing.T) {
 			} {
 				t.Run(tc.name+"/"+source, func(t *testing.T) {
 					mock := &engine.MockEngine{}
-					env, err := NewEnvironmentService(s, mock, testLogger(), cfg).CreateEnvironment(t.Context(), "tenant", "user", input)
+					env, err := NewEnvironmentService(s, mock, testkit.Logger(), cfg).CreateEnvironment(t.Context(), "tenant", "user", input)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -80,12 +83,12 @@ type admitCountStore struct {
 	archiveErr error
 }
 
-func (s *admitCountStore) Admit(ctx context.Context, env *domain.Environment, q domain.TenantQuota) error {
+func (s *admitCountStore) Admit(ctx context.Context, env *environment.Environment, q environment.Quota) error {
 	s.admits++
 	return s.Store.Admit(ctx, env, q)
 }
 
-func (s *admitCountStore) ListSkills(ctx context.Context, userID string) ([]*domain.Skill, error) {
+func (s *admitCountStore) ListSkills(ctx context.Context, userID string) ([]*skill.Skill, error) {
 	if s.listErr != nil {
 		return nil, s.listErr
 	}
@@ -116,15 +119,15 @@ func TestCreateEnvironment_SkillSelectionRejectedBeforeProvisioning(t *testing.T
 			{"other user's", "user", []string{"private"}, nil, ErrUnknownSkills, `unknown skills: ["private"]`},
 			{"unscoped caller", "", []string{"private"}, nil, ErrUnknownSkills, `unknown skills: ["private"]`},
 			{"empty name", "user", []string{""}, nil, ErrUnknownSkills, `unknown skills: [""]`},
-			{"store failure", "user", []string{"alpha"}, errors.New("db down"), ErrListSkills, ""},
+			{"store failure", "user", []string{"alpha"}, errors.New("db down"), skill.ErrList, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				s := &admitCountStore{Store: base, listErr: tc.listErr}
-				mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *domain.Environment) (string, error) {
+				mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) {
 					t.Error("container created")
 					return "", nil
 				}}
-				_, err := NewEnvironmentService(s, mock, testLogger(), testConfig()).CreateEnvironment(t.Context(), "tenant", tc.userID,
+				_, err := NewEnvironmentService(s, mock, testkit.Logger(), testConfig()).CreateEnvironment(t.Context(), "tenant", tc.userID,
 					CreateEnvironmentInput{Image: "alpine", Skills: tc.skills})
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("got %v, want %v", err, tc.wantErr)
@@ -146,13 +149,13 @@ func TestCreateEnvironment_ReportsSkillFailures(t *testing.T) {
 		name                string
 		skills              []string
 		listErr, archiveErr error
-		want                []domain.SkillFailure
+		want                []skill.Failure
 		wantAttempts        int
 	}{
-		{"default partial", nil, nil, nil, []domain.SkillFailure{{Name: "beta", Reason: "failed to install skill into container"}}, 2},
-		{"explicit partial", []string{"beta", "alpha"}, nil, nil, []domain.SkillFailure{{Name: "beta", Reason: "failed to install skill into container"}}, 2},
-		{"archive", []string{"alpha"}, nil, secret, []domain.SkillFailure{{Name: "alpha", Reason: "failed to load skill archive"}}, 0},
-		{"default list", nil, secret, nil, []domain.SkillFailure{{Reason: "failed to list registered skills; none were installed"}}, 0},
+		{"default partial", nil, nil, nil, []skill.Failure{{Name: "beta", Reason: "failed to install skill into container"}}, 2},
+		{"explicit partial", []string{"beta", "alpha"}, nil, nil, []skill.Failure{{Name: "beta", Reason: "failed to install skill into container"}}, 2},
+		{"archive", []string{"alpha"}, nil, secret, []skill.Failure{{Name: "alpha", Reason: "failed to load skill archive"}}, 0},
+		{"default list", nil, secret, nil, []skill.Failure{{Reason: "failed to list registered skills; none were installed"}}, 0},
 		{"none needs no listing", []string{}, secret, nil, nil, 0},
 	} {
 		// A failed status update without quotas still returns the environment,
@@ -171,12 +174,12 @@ func TestCreateEnvironment_ReportsSkillFailures(t *testing.T) {
 					}
 					return nil
 				}}
-				env, err := NewEnvironmentService(s, mock, testLogger(), testConfig()).CreateEnvironment(t.Context(), "tenant", "user",
+				env, err := NewEnvironmentService(s, mock, testkit.Logger(), testConfig()).CreateEnvironment(t.Context(), "tenant", "user",
 					CreateEnvironmentInput{Image: "alpine", Skills: tc.skills})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if env.Status != domain.StatusRunning || !slices.Equal(env.SkillFailures, tc.want) {
+				if env.Status != environment.StatusRunning || !slices.Equal(env.SkillFailures, tc.want) {
 					t.Fatalf("status %s, failures %+v, want %+v", env.Status, env.SkillFailures, tc.want)
 				}
 				if len(mock.ExtractedArchives) != tc.wantAttempts {

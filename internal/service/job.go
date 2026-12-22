@@ -12,11 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
+	"haas/internal/platform/id"
 	"haas/internal/platform/telemetry"
 	"haas/internal/store"
 )
@@ -70,10 +70,10 @@ func NewJobService(s store.Store, e engine.Engine, logger *slog.Logger, cfg *con
 	return &JobService{store: s, engine: e, logger: logger, limits: cfg.Jobs.WithDefaults()}
 }
 
-func (s *JobService) environment(ctx context.Context, envID, userID string) (*domain.Environment, error) {
+func (s *JobService) environment(ctx context.Context, envID, userID string) (*environment.Environment, error) {
 	env, err := s.store.Get(ctx, envID, userID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("%w: %v", ErrGetEnvironment, err)
+	if err != nil && !errors.Is(err, environment.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %v", environment.ErrGet, err)
 	}
 	return env, err
 }
@@ -108,8 +108,8 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 	if err != nil {
 		return nil, err
 	}
-	if env.Status != domain.StatusRunning {
-		return nil, ErrEnvironmentNotRunning
+	if env.Status != environment.StatusRunning {
+		return nil, environment.ErrNotRunning
 	}
 	if err := validateJob(req); err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 	// Excludes the reaper until the stored record can speak for the job.
 	release := s.store.BeginCommand(env.ID)
 	if release == nil {
-		return nil, ErrEnvironmentNotRunning
+		return nil, environment.ErrNotRunning
 	}
 	defer release()
 	// A client that disconnects must not leave a start half done.
@@ -132,7 +132,7 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 		return nil, err
 	}
 	job = &domain.Job{
-		ID:             "job_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16],
+		ID:             id.New("job", 16),
 		EnvironmentID:  env.ID,
 		Command:        req.Command,
 		WorkingDir:     req.WorkingDir,
@@ -141,8 +141,8 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 		JobResult:      domain.JobResult{State: domain.JobStarting},
 	}
 	if err := s.store.CreateJob(ctx, job); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, ErrEnvironmentNotRunning // destroyed meanwhile
+		if errors.Is(err, environment.ErrNotFound) {
+			return nil, environment.ErrNotRunning // destroyed meanwhile
 		}
 		return nil, fmt.Errorf("%w: %v", ErrJobStore, err)
 	}
@@ -155,8 +155,8 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 		}
 		// Safe to log: it can name the supervisor, but never the command.
 		s.logger.Error("failed to start job", "error", err, "env_id", env.ID, "job_id", job.ID)
-		if errors.Is(err, engine.ErrHelperUnavailable) {
-			return nil, engine.ErrHelperUnavailable
+		if errors.Is(err, environment.ErrHelperUnavailable) {
+			return nil, environment.ErrHelperUnavailable
 		}
 		return nil, fmt.Errorf("%w: %v", ErrJobStart, err)
 	}
@@ -168,7 +168,7 @@ func (s *JobService) Start(ctx context.Context, envID, userID string, req domain
 }
 
 // admit enforces the concurrency limit and picks finished jobs to discard.
-func (s *JobService) admit(ctx context.Context, env *domain.Environment) (prune []string, err error) {
+func (s *JobService) admit(ctx context.Context, env *environment.Environment) (prune []string, err error) {
 	jobs, err := s.list(ctx, env)
 	if err != nil {
 		return nil, err
@@ -188,7 +188,7 @@ func (s *JobService) admit(ctx context.Context, env *domain.Environment) (prune 
 }
 
 // launch returns an error only if the job is certain not to be running.
-func (s *JobService) launch(ctx context.Context, env *domain.Environment, job *domain.Job, prune []string) error {
+func (s *JobService) launch(ctx context.Context, env *environment.Environment, job *domain.Job, prune []string) error {
 	execID, err := s.engine.CreateJob(ctx, env.ContainerID, domain.JobSpec{
 		ID:          job.ID,
 		Command:     job.Command,
@@ -216,7 +216,7 @@ func (s *JobService) launch(ctx context.Context, env *domain.Environment, job *d
 	return nil
 }
 
-func (s *JobService) settle(ctx context.Context, env *domain.Environment, job *domain.Job) *domain.Job {
+func (s *JobService) settle(ctx context.Context, env *environment.Environment, job *domain.Job) *domain.Job {
 	deadline := time.Now().Add(jobSettleTime)
 	for {
 		seen, err := s.refresh(ctx, env, job)
@@ -230,14 +230,14 @@ func (s *JobService) settle(ctx context.Context, env *domain.Environment, job *d
 	}
 }
 
-func (s *JobService) touch(ctx context.Context, env *domain.Environment) {
+func (s *JobService) touch(ctx context.Context, env *environment.Environment) {
 	if err := s.store.Touch(ctx, env.ID, env.UserID); err != nil {
 		s.logger.Warn("failed to update environment last used time", "error", err, "env_id", env.ID)
 	}
 }
 
 // refresh returns the job as it is now and stores the first final result seen.
-func (s *JobService) refresh(ctx context.Context, env *domain.Environment, job *domain.Job) (*domain.Job, error) {
+func (s *JobService) refresh(ctx context.Context, env *environment.Environment, job *domain.Job) (*domain.Job, error) {
 	if job.State.Terminal() {
 		return job, nil
 	}
@@ -301,7 +301,7 @@ func (s *JobService) refresh(ctx context.Context, env *domain.Environment, job *
 	return &current, nil
 }
 
-func (s *JobService) list(ctx context.Context, env *domain.Environment) ([]*domain.Job, error) {
+func (s *JobService) list(ctx context.Context, env *environment.Environment) ([]*domain.Job, error) {
 	jobs, err := s.store.ListJobs(ctx, env.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrJobStore, err)
@@ -328,7 +328,7 @@ func (s *JobService) List(ctx context.Context, envID, userID string) ([]*domain.
 	return s.list(ctx, env)
 }
 
-func (s *JobService) get(ctx context.Context, envID, userID, jobID string) (*domain.Environment, *domain.Job, error) {
+func (s *JobService) get(ctx context.Context, envID, userID, jobID string) (*environment.Environment, *domain.Job, error) {
 	env, err := s.environment(ctx, envID, userID)
 	if err != nil {
 		return nil, nil, err
@@ -349,7 +349,7 @@ func (s *JobService) Get(ctx context.Context, envID, userID, jobID string) (*dom
 	return job, err
 }
 
-func (s *JobService) deliverCancel(ctx context.Context, env *domain.Environment, jobID string) error {
+func (s *JobService) deliverCancel(ctx context.Context, env *environment.Environment, jobID string) error {
 	ctx, cancel := context.WithTimeout(ctx, jobEngineTimeout)
 	defer cancel()
 	return s.engine.CancelJob(ctx, env.ContainerID, jobID)
@@ -442,7 +442,7 @@ func incompleteRune(b []byte) int {
 
 // Active reports whether an environment has unfinished jobs. The reaper uses it
 // before removing an idle environment.
-func (s *JobService) Active(ctx context.Context, env *domain.Environment) (bool, error) {
+func (s *JobService) Active(ctx context.Context, env *environment.Environment) (bool, error) {
 	jobs, err := s.store.ListJobs(ctx, env.ID)
 	if err != nil {
 		return false, err

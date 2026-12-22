@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
@@ -35,7 +35,7 @@ func Reconcile(ctx context.Context, s store.Store, e containerInventory, sweepOr
 	}
 	// Preflight all references before making any changes. A mismatched owner
 	// may indicate the wrong deployment configuration or database.
-	rows := make(map[string]*domain.Environment, len(envs))
+	rows := make(map[string]*environment.Environment, len(envs))
 	for _, env := range envs {
 		rows[env.ID] = env
 		if c, ok := byID[env.ContainerID]; ok && (!c.Owned || c.EnvID != env.ID) {
@@ -52,7 +52,7 @@ func Reconcile(ctx context.Context, s store.Store, e containerInventory, sweepOr
 			return fmt.Errorf("conflicting container for environment %s", c.EnvID)
 		}
 		seen[c.EnvID] = true
-		if env != nil && env.Status == domain.StatusRunning {
+		if env != nil && env.Status == environment.StatusRunning {
 			switch c.State {
 			case "running", "created", "exited", "dead":
 			default:
@@ -71,7 +71,7 @@ func Reconcile(ctx context.Context, s store.Store, e containerInventory, sweepOr
 				slog.Warn("skipping orphan without explicit deployment ID", "container_id", c.ID)
 				continue
 			}
-		case env.ContainerID == c.ID && env.Status == domain.StatusRunning && c.State == "running":
+		case env.ContainerID == c.ID && env.Status == environment.StatusRunning && c.State == "running":
 			delete(rows, env.ID)
 			continue
 		}

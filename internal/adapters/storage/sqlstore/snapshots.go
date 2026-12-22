@@ -5,11 +5,10 @@ import (
 	"database/sql"
 	"time"
 
-	"haas/internal/domain"
-	"haas/internal/store"
+	"haas/internal/snapshot"
 )
 
-func (s *Store) CreateSnapshot(ctx context.Context, snap *domain.Snapshot) error {
+func (s *Store) CreateSnapshot(ctx context.Context, snap *snapshot.Snapshot) error {
 	q := s.rebind(`
 		INSERT INTO snapshots (id, user_id, tenant_id, environment_id, image_id, label, size, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -19,7 +18,7 @@ func (s *Store) CreateSnapshot(ctx context.Context, snap *domain.Snapshot) error
 	return err
 }
 
-func (s *Store) GetSnapshot(ctx context.Context, id, userID string) (*domain.Snapshot, error) {
+func (s *Store) GetSnapshot(ctx context.Context, id, userID string) (*snapshot.Snapshot, error) {
 	var q string
 	var args []any
 	if userID == "" {
@@ -32,12 +31,12 @@ func (s *Store) GetSnapshot(ctx context.Context, id, userID string) (*domain.Sna
 	row := s.db.QueryRowContext(ctx, q, args...)
 	snap, err := scanSnapshot(row)
 	if err == sql.ErrNoRows {
-		return nil, store.ErrNotFound
+		return nil, snapshot.ErrNotFound
 	}
 	return snap, err
 }
 
-func (s *Store) ListSnapshots(ctx context.Context, userID string) ([]*domain.Snapshot, error) {
+func (s *Store) ListSnapshots(ctx context.Context, userID string) ([]*snapshot.Snapshot, error) {
 	var q string
 	var args []any
 	base := `SELECT id, user_id, tenant_id, environment_id, image_id, label, size, created_at FROM snapshots`
@@ -52,7 +51,7 @@ func (s *Store) ListSnapshots(ctx context.Context, userID string) ([]*domain.Sna
 		return nil, err
 	}
 	defer rows.Close()
-	var snaps []*domain.Snapshot
+	var snaps []*snapshot.Snapshot
 	for rows.Next() {
 		snap, err := scanSnapshot(rows)
 		if err != nil {
@@ -64,14 +63,14 @@ func (s *Store) ListSnapshots(ctx context.Context, userID string) ([]*domain.Sna
 }
 
 // ListSnapshotsByTenant returns all snapshots for a tenant across all end-users.
-func (s *Store) ListSnapshotsByTenant(ctx context.Context, tenantID string) ([]*domain.Snapshot, error) {
+func (s *Store) ListSnapshotsByTenant(ctx context.Context, tenantID string) ([]*snapshot.Snapshot, error) {
 	q := s.rebind(`SELECT id, user_id, tenant_id, environment_id, image_id, label, size, created_at FROM snapshots WHERE tenant_id = ?`)
 	rows, err := s.db.QueryContext(ctx, q, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var snaps []*domain.Snapshot
+	var snaps []*snapshot.Snapshot
 	for rows.Next() {
 		snap, err := scanSnapshot(rows)
 		if err != nil {
@@ -101,13 +100,13 @@ func (s *Store) DeleteSnapshot(ctx context.Context, id, userID string) error {
 		return err
 	}
 	if n == 0 {
-		return store.ErrNotFound
+		return snapshot.ErrNotFound
 	}
 	return nil
 }
 
-func scanSnapshot(row scanner) (*domain.Snapshot, error) {
-	var snap domain.Snapshot
+func scanSnapshot(row scanner) (*snapshot.Snapshot, error) {
+	var snap snapshot.Snapshot
 	var createdAt int64
 	err := row.Scan(&snap.ID, &snap.UserID, &snap.TenantID, &snap.EnvironmentID, &snap.ImageID, &snap.Label, &snap.Size, &createdAt)
 	if err != nil {

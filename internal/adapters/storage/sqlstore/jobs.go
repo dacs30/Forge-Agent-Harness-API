@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
@@ -64,7 +65,7 @@ func (s *Store) CreateJob(ctx context.Context, job *domain.Job) error {
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n == 0 {
-		return store.ErrNotFound
+		return environment.ErrNotFound
 	}
 	return nil
 }

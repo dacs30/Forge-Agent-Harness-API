@@ -11,8 +11,8 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 )
 
 type inventory struct {
@@ -52,12 +52,12 @@ func TestReconcileRestart(t *testing.T) {
 	}
 	s, db := open()
 	expires := time.Now().Add(time.Hour).Truncate(time.Second)
-	for _, env := range []domain.Environment{
-		{ID: "healthy", UserID: "one", ContainerID: "live", Status: domain.StatusRunning, ExpiresAt: expires},
-		{ID: "missing", UserID: "two", ContainerID: "gone", Status: domain.StatusRunning},
-		{ID: "partial", Status: domain.StatusCreating},
-		{ID: "dead", ContainerID: "exited", Status: domain.StatusRunning},
-		{ID: "pending", ContainerID: "retry", Status: domain.StatusStopping},
+	for _, env := range []environment.Environment{
+		{ID: "healthy", UserID: "one", ContainerID: "live", Status: environment.StatusRunning, ExpiresAt: expires},
+		{ID: "missing", UserID: "two", ContainerID: "gone", Status: environment.StatusRunning},
+		{ID: "partial", Status: environment.StatusCreating},
+		{ID: "dead", ContainerID: "exited", Status: environment.StatusRunning},
+		{ID: "pending", ContainerID: "retry", Status: environment.StatusStopping},
 	} {
 		if err := s.Create(ctx, &env); err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestReconcileRestart(t *testing.T) {
 func TestReconcileTransientState(t *testing.T) {
 	ctx := t.Context()
 	s := memory.New(time.Hour, time.Hour)
-	if err := s.Create(ctx, &domain.Environment{ID: "env", ContainerID: "id", Status: domain.StatusRunning}); err != nil {
+	if err := s.Create(ctx, &environment.Environment{ID: "env", ContainerID: "id", Status: environment.StatusRunning}); err != nil {
 		t.Fatal(err)
 	}
 	i := &inventory{containers: map[string]engine.ContainerInfo{"id": {ID: "id", EnvID: "env", Owned: true, State: "restarting"}}}
@@ -109,7 +109,7 @@ func TestReconcileTransientState(t *testing.T) {
 func TestReconcileFailsClosed(t *testing.T) {
 	ctx := t.Context()
 	s := memory.New(time.Hour, time.Hour)
-	if err := s.Create(ctx, &domain.Environment{ID: "env", ContainerID: "id", Status: domain.StatusStopping}); err != nil {
+	if err := s.Create(ctx, &environment.Environment{ID: "env", ContainerID: "id", Status: environment.StatusStopping}); err != nil {
 		t.Fatal(err)
 	}
 	i := &inventory{containers: map[string]engine.ContainerInfo{"id": {ID: "id", EnvID: "env"}, "orphan": {ID: "orphan", EnvID: "lost", Owned: true}}}

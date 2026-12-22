@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"haas/internal/domain"
-	"haas/internal/store"
+	"haas/internal/environment"
 )
 
 func (s *Store) BootstrapUser(ctx context.Context, keyHash, userID string) error {
@@ -40,8 +39,8 @@ func (s *Store) BootstrapUser(ctx context.Context, keyHash, userID string) error
 	return nil
 }
 
-func (s *Store) Admit(ctx context.Context, env *domain.Environment, q domain.TenantQuota) error {
-	if q == (domain.TenantQuota{}) {
+func (s *Store) Admit(ctx context.Context, env *environment.Environment, q environment.Quota) error {
+	if q == (environment.Quota{}) {
 		return s.Create(ctx, env)
 	}
 	// Acquire the SQLite write lock before reading, even for an empty tenant.
@@ -63,7 +62,7 @@ func (s *Store) Admit(ctx context.Context, env *domain.Environment, q domain.Ten
 	if _, err := tx.ExecContext(ctx, lock, args...); err != nil {
 		return err
 	}
-	var u store.TenantUsage
+	var u environment.Usage
 	query := s.rebind(`SELECT COUNT(*), COALESCE(SUM(CAST(FLOOR(spec_cpu*1000000000) AS BIGINT)),0), COALESCE(SUM(spec_memory_mb),0) FROM environments WHERE tenant_id=?`)
 	if err := tx.QueryRowContext(ctx, query, env.TenantID).Scan(&u.Environments, &u.NanoCPU, &u.MemoryMB); err != nil {
 		return err
@@ -77,13 +76,13 @@ func (s *Store) Admit(ctx context.Context, env *domain.Environment, q domain.Ten
 	return tx.Commit()
 }
 
-func (s *Store) Create(ctx context.Context, env *domain.Environment) error {
+func (s *Store) Create(ctx context.Context, env *environment.Environment) error {
 	return s.insert(ctx, s.db, env)
 }
 
 func (s *Store) insert(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, env *domain.Environment) error {
+}, env *environment.Environment) error {
 	envVars, err := marshalEnvVars(env.Spec.EnvVars)
 	if err != nil {
 		return err
@@ -102,8 +101,8 @@ func (s *Store) insert(ctx context.Context, db interface {
 	return err
 }
 
-// Get returns the environment by ID. If userID is non-empty, it must match — otherwise store.ErrNotFound.
-func (s *Store) Get(ctx context.Context, id, userID string) (*domain.Environment, error) {
+// Get returns the environment by ID. If userID is non-empty, it must match — otherwise environment.ErrNotFound.
+func (s *Store) Get(ctx context.Context, id, userID string) (*environment.Environment, error) {
 	var (
 		q    string
 		args []any
@@ -122,12 +121,12 @@ func (s *Store) Get(ctx context.Context, id, userID string) (*domain.Environment
 	row := s.db.QueryRowContext(ctx, q, args...)
 	env, err := scanEnv(row)
 	if err == sql.ErrNoRows {
-		return nil, store.ErrNotFound
+		return nil, environment.ErrNotFound
 	}
 	return env, err
 }
 
-func (s *Store) Update(ctx context.Context, env *domain.Environment) error {
+func (s *Store) Update(ctx context.Context, env *environment.Environment) error {
 	envVars, err := marshalEnvVars(env.Spec.EnvVars)
 	if err != nil {
 		return err
@@ -150,12 +149,12 @@ func (s *Store) Update(ctx context.Context, env *domain.Environment) error {
 		return err
 	}
 	if n == 0 {
-		return store.ErrNotFound
+		return environment.ErrNotFound
 	}
 	return nil
 }
 
-// Delete removes the environment. If userID is non-empty, it must match — otherwise store.ErrNotFound.
+// Delete removes the environment. If userID is non-empty, it must match — otherwise environment.ErrNotFound.
 // Pass userID="" for admin/reaper use (removes regardless of owner).
 func (s *Store) Delete(ctx context.Context, id, userID string) error {
 	var (
@@ -178,19 +177,19 @@ func (s *Store) Delete(ctx context.Context, id, userID string) error {
 		return err
 	}
 	if n == 0 {
-		return store.ErrNotFound
+		return environment.ErrNotFound
 	}
 	return nil
 }
 
 func (s *Store) CountRunning(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM environments WHERE status = ?`), domain.StatusRunning).Scan(&n)
+	err := s.db.QueryRowContext(ctx, s.rebind(`SELECT COUNT(*) FROM environments WHERE status = ?`), environment.StatusRunning).Scan(&n)
 	return n, err
 }
 
 // List returns environments. If userID is non-empty, only that user's environments are returned.
-func (s *Store) List(ctx context.Context, userID string) ([]*domain.Environment, error) {
+func (s *Store) List(ctx context.Context, userID string) ([]*environment.Environment, error) {
 	var (
 		q    string
 		args []any
@@ -213,7 +212,7 @@ func (s *Store) List(ctx context.Context, userID string) ([]*domain.Environment,
 }
 
 // ListByTenant returns all environments for a tenant across all end-users.
-func (s *Store) ListByTenant(ctx context.Context, tenantID string) ([]*domain.Environment, error) {
+func (s *Store) ListByTenant(ctx context.Context, tenantID string) ([]*environment.Environment, error) {
 	q := s.rebind(`SELECT id, user_id, tenant_id, status, container_id, created_at, last_used_at, expires_at,
 		spec_image, spec_cpu, spec_memory_mb, spec_disk_mb, spec_network_policy, spec_env_vars
 		FROM environments WHERE tenant_id = ?`)
@@ -231,7 +230,7 @@ func (s *Store) Touch(ctx context.Context, id, userID string) error {
 	return err
 }
 
-func (s *Store) ListExpired(ctx context.Context) ([]*domain.Environment, error) {
+func (s *Store) ListExpired(ctx context.Context) ([]*environment.Environment, error) {
 	now := time.Now()
 	idleCutoff := now.Add(-s.idleTimeout).Unix()
 	expiryCutoff := now.Unix()
@@ -251,9 +250,9 @@ func (s *Store) ListExpired(ctx context.Context) ([]*domain.Environment, error) 
 	return s.FilterIdle(envs), err
 }
 
-func scanEnv(row scanner) (*domain.Environment, error) {
+func scanEnv(row scanner) (*environment.Environment, error) {
 	var (
-		env           domain.Environment
+		env           environment.Environment
 		status        string
 		networkPolicy string
 		createdAt     int64
@@ -270,8 +269,8 @@ func scanEnv(row scanner) (*domain.Environment, error) {
 	if err != nil {
 		return nil, err
 	}
-	env.Status = domain.EnvironmentStatus(status)
-	env.Spec.NetworkPolicy = domain.NetworkPolicy(networkPolicy)
+	env.Status = environment.Status(status)
+	env.Spec.NetworkPolicy = environment.NetworkPolicy(networkPolicy)
 	env.CreatedAt = time.Unix(createdAt, 0).UTC()
 	env.LastUsedAt = time.Unix(lastUsedAt, 0).UTC()
 	env.ExpiresAt = time.Unix(expiresAt, 0).UTC()
@@ -282,8 +281,8 @@ func scanEnv(row scanner) (*domain.Environment, error) {
 	return &env, nil
 }
 
-func scanEnvs(rows *sql.Rows) ([]*domain.Environment, error) {
-	var envs []*domain.Environment
+func scanEnvs(rows *sql.Rows) ([]*environment.Environment, error) {
+	var envs []*environment.Environment
 	for rows.Next() {
 		env, err := scanEnv(rows)
 		if err != nil {

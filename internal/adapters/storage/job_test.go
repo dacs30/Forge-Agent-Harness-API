@@ -10,6 +10,7 @@ import (
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
@@ -17,10 +18,10 @@ func jobStores(t *testing.T) map[string]store.Store {
 	return map[string]store.Store{"memory": memory.New(time.Minute, time.Hour), "sqlite": newSQLStore(t)}
 }
 
-func jobEnv(t *testing.T, s store.Store, id string, status domain.EnvironmentStatus) {
+func jobEnv(t *testing.T, s store.Store, id string, status environment.Status) {
 	t.Helper()
 	now := time.Now()
-	if err := s.Create(t.Context(), &domain.Environment{ID: id, UserID: "user", Status: status, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+	if err := s.Create(t.Context(), &environment.Environment{ID: id, UserID: "user", Status: status, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -33,12 +34,12 @@ func TestStore_JobLifecycle(t *testing.T) {
 	for name, s := range jobStores(t) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			jobEnv(t, s, "env", domain.StatusRunning)
-			jobEnv(t, s, "other", domain.StatusRunning)
-			jobEnv(t, s, "stopping", domain.StatusStopping)
+			jobEnv(t, s, "env", environment.StatusRunning)
+			jobEnv(t, s, "other", environment.StatusRunning)
+			jobEnv(t, s, "stopping", environment.StatusStopping)
 			at := time.UnixMilli(1_700_000_000_123)
 			for _, env := range []string{"missing", "stopping"} {
-				if err := s.CreateJob(ctx, newJob("x", env, at)); !errors.Is(err, store.ErrNotFound) {
+				if err := s.CreateJob(ctx, newJob("x", env, at)); !errors.Is(err, environment.ErrNotFound) {
 					t.Fatalf("job in %s environment: %v", env, err)
 				}
 			}
@@ -117,7 +118,7 @@ func TestSQLStore_JobsMigration(t *testing.T) {
 		return db, s
 	}
 	db, s := open()
-	jobEnv(t, s, "env", domain.StatusRunning)
+	jobEnv(t, s, "env", environment.StatusRunning)
 	if _, err := db.Exec(`DROP TABLE jobs`); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
@@ -33,7 +34,7 @@ func NewExecService(s store.Store, e engine.Engine, logger *slog.Logger) *ExecSe
 }
 
 type ExecTarget struct {
-	env *domain.Environment
+	env *environment.Environment
 }
 
 type ExecSession struct {
@@ -46,14 +47,14 @@ type ExecSession struct {
 func (s *ExecService) PrepareExec(ctx context.Context, envID, userID string) (*ExecTarget, error) {
 	env, err := s.store.Get(ctx, envID, userID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, store.ErrNotFound
+		if errors.Is(err, environment.ErrNotFound) {
+			return nil, environment.ErrNotFound
 		}
-		return nil, fmt.Errorf("%w: %v", ErrGetEnvironment, err)
+		return nil, fmt.Errorf("%w: %v", environment.ErrGet, err)
 	}
 
-	if env.Status != domain.StatusRunning {
-		return nil, ErrEnvironmentNotRunning
+	if env.Status != environment.StatusRunning {
+		return nil, environment.ErrNotRunning
 	}
 
 	return &ExecTarget{env: env}, nil
@@ -68,7 +69,7 @@ func (s *ExecService) StartExec(execCtx, updateCtx context.Context, target *Exec
 
 	release := s.store.BeginCommand(env.ID)
 	if release == nil {
-		return nil, ErrEnvironmentNotRunning
+		return nil, environment.ErrNotRunning
 	}
 	reader, err := s.engine.Exec(execCtx, env.ContainerID, req)
 	if err != nil {

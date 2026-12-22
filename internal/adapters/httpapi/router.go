@@ -8,19 +8,24 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/file"
 	"haas/internal/platform/auth"
 	"haas/internal/service"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 	"haas/internal/store"
 )
 
 // Services are the use cases that the API exposes.
 type Services struct {
-	Environments *service.EnvironmentService
+	Lifecycle    *service.EnvironmentService // creates and destroys environments
+	Environments *environment.Service
 	Exec         *service.ExecService
 	Jobs         *service.JobService
-	Files        *service.FileService
-	Snapshots    *service.SnapshotService
-	Skills       *service.SkillService
+	Files        *file.Service
+	Snapshots    *snapshot.Service
+	Skills       *skill.Service
 
 	// Interactive terminals still work on these directly.
 	Store  store.Store
@@ -41,7 +46,7 @@ func NewRouter(svc Services, logger *slog.Logger, authMgr *auth.Manager) http.Ha
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	envHandler := NewEnvironmentHandler(svc.Environments)
+	envHandler := NewEnvironmentHandler(svc.Lifecycle, svc.Environments)
 	execHandler := NewExecHandler(svc.Exec)
 	execWSHandler := NewExecWSHandler(svc.Store, svc.Engine, logger)
 	jobsHandler := NewJobsHandler(svc.Jobs)

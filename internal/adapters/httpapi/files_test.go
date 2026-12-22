@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 )
 
 func TestReadFile_NonRunningEnvironmentPrecedesMissingPath(t *testing.T) {
@@ -19,11 +19,11 @@ func TestReadFile_NonRunningEnvironmentPrecedesMissingPath(t *testing.T) {
 	router := app.NewHandler(s, e, l, cfg, mgr)
 	userID, _ := mgr.UserID(testAPIKey)
 	now := time.Now()
-	if err := s.Create(context.Background(), &domain.Environment{
+	if err := s.Create(context.Background(), &environment.Environment{
 		ID:         "env_stopped",
 		TenantID:   userID,
 		UserID:     userID,
-		Status:     domain.StatusStopped,
+		Status:     environment.StatusStopped,
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(60 * time.Minute),
@@ -86,15 +86,15 @@ func TestReadFile_UsesSanitizedPathForHeaders(t *testing.T) {
 }
 
 func seedAPIFileEnv(t *testing.T, s interface {
-	Create(context.Context, *domain.Environment) error
+	Create(context.Context, *environment.Environment) error
 }, id, userID string) {
 	t.Helper()
 	now := time.Now()
-	if err := s.Create(context.Background(), &domain.Environment{
+	if err := s.Create(context.Background(), &environment.Environment{
 		ID:          id,
 		TenantID:    userID,
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container_" + id,
 		CreatedAt:   now,
 		LastUsedAt:  now,

@@ -6,17 +6,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
-	"haas/internal/service"
-	"haas/internal/store"
+	"haas/internal/skill"
 )
 
 type SkillsHandler struct {
-	service *service.SkillService
+	service *skill.Service
 }
 
-func NewSkillsHandler(svc *service.SkillService) *SkillsHandler {
+func NewSkillsHandler(svc *skill.Service) *SkillsHandler {
 	return &SkillsHandler{service: svc}
 }
 
@@ -27,12 +26,12 @@ func (h *SkillsHandler) Register(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantIDFromContext(r.Context())
 	name := r.URL.Query().Get("name")
 
-	skill, err := h.service.RegisterSkill(r.Context(), tenantID, userID, name, r.Body)
+	sk, err := h.service.Register(r.Context(), tenantID, userID, name, r.Body)
 	if err != nil {
 		writeSkillError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, skill)
+	writeJSON(w, http.StatusCreated, sk)
 }
 
 // List returns all skills for the authenticated user.
@@ -40,7 +39,7 @@ func (h *SkillsHandler) Register(w http.ResponseWriter, r *http.Request) {
 func (h *SkillsHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
-	skills, err := h.service.ListSkills(r.Context(), userID)
+	skills, err := h.service.List(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list skills")
 		return
@@ -54,16 +53,16 @@ func (h *SkillsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	skill, err := h.service.GetSkill(r.Context(), id, userID)
+	sk, err := h.service.Get(r.Context(), id, userID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, skill.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "skill not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to get skill")
 		return
 	}
-	writeJSON(w, http.StatusOK, skill)
+	writeJSON(w, http.StatusOK, sk)
 }
 
 // Delete removes a skill from the user's library.
@@ -72,8 +71,8 @@ func (h *SkillsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	if err := h.service.DeleteSkill(r.Context(), id, userID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	if err := h.service.Delete(r.Context(), id, userID); err != nil {
+		if errors.Is(err, skill.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "skill not found")
 			return
 		}
@@ -88,7 +87,7 @@ func (h *SkillsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *SkillsHandler) ListTenant(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantIDFromContext(r.Context())
 
-	skills, err := h.service.ListTenantSkills(r.Context(), tenantID)
+	skills, err := h.service.ListTenant(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list skills")
 		return
@@ -104,7 +103,7 @@ func (h *SkillsHandler) InstallToEnv(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	name := r.URL.Query().Get("name")
 
-	if err := h.service.InstallSkillToEnvironment(r.Context(), envID, userID, name, r.Body); err != nil {
+	if err := h.service.Install(r.Context(), envID, userID, name, r.Body); err != nil {
 		writeSkillError(w, err)
 		return
 	}
@@ -119,7 +118,7 @@ func (h *SkillsHandler) ListInstalled(w http.ResponseWriter, r *http.Request) {
 	envID := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	skills, err := h.service.ListInstalledSkills(r.Context(), envID, userID)
+	skills, err := h.service.ListInstalled(r.Context(), envID, userID)
 	if err != nil {
 		writeSkillError(w, err)
 		return
@@ -129,23 +128,23 @@ func (h *SkillsHandler) ListInstalled(w http.ResponseWriter, r *http.Request) {
 
 func writeSkillError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
+	case errors.Is(err, environment.ErrNotRunning):
 		writeError(w, http.StatusConflict, "environment is not running")
-	case errors.Is(err, service.ErrSkillNameRequired):
+	case errors.Is(err, skill.ErrNameRequired):
 		writeError(w, http.StatusBadRequest, "name query parameter is required")
-	case errors.Is(err, service.ErrInvalidSkillName):
+	case errors.Is(err, skill.ErrInvalidName):
 		writeError(w, http.StatusBadRequest, "invalid skill name (allowed: letters, digits, '.', '_', '-')")
-	case errors.Is(err, service.ErrSkillMissingManifest):
+	case errors.Is(err, skill.ErrMissingManifest):
 		writeError(w, http.StatusBadRequest, "skill archive must contain a top-level SKILL.md")
-	case errors.Is(err, service.ErrInvalidSkillArchive):
+	case errors.Is(err, skill.ErrInvalidArchive):
 		writeError(w, http.StatusBadRequest, "invalid skill archive: expected a gzip-compressed tar")
-	case errors.Is(err, service.ErrSkillTooLarge):
+	case errors.Is(err, skill.ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "skill archive too large")
-	case errors.Is(err, engine.ErrHelperUnavailable):
-		writeError(w, http.StatusNotImplemented, engine.ErrHelperUnavailable.Error())
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrHelperUnavailable):
+		writeError(w, http.StatusNotImplemented, environment.ErrHelperUnavailable.Error())
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to process skill")

@@ -14,10 +14,12 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
+	"haas/internal/snapshot"
 	"haas/internal/store"
+	"haas/internal/testkit"
 )
 
 func quotaStores(t *testing.T, test func(*testing.T, store.Store)) {
@@ -58,16 +60,16 @@ func TestQuotaConcurrent(t *testing.T) {
 			quotaStores(t, func(t *testing.T, s store.Store) {
 				cfg := quotaConfig(t, resource, limit)
 				ctx := t.Context()
-				if err := s.CreateSnapshot(ctx, &domain.Snapshot{ID: "snap", UserID: "user", TenantID: "a", ImageID: "image"}); err != nil {
+				if err := s.CreateSnapshot(ctx, &snapshot.Snapshot{ID: "snap", UserID: "user", TenantID: "a", ImageID: "image"}); err != nil {
 					t.Fatal(err)
 				}
 				var calls atomic.Int32
-				mock := &engine.MockEngine{CreateContainerFn: func(_ context.Context, e *domain.Environment) (string, error) { calls.Add(1); return e.ID, nil }}
+				mock := &engine.MockEngine{CreateContainerFn: func(_ context.Context, e *environment.Environment) (string, error) { calls.Add(1); return e.ID, nil }}
 				start := make(chan struct{})
 				results := make(chan error, 16)
 				for i := range cap(results) {
 					go func() {
-						svc := NewEnvironmentService(s, mock, testLogger(), cfg)
+						svc := NewEnvironmentService(s, mock, testkit.Logger(), cfg)
 						user := fmt.Sprint(i)
 						input := CreateEnvironmentInput{Image: "alpine"}
 						if i%2 == 0 {
@@ -92,7 +94,7 @@ func TestQuotaConcurrent(t *testing.T) {
 				if admitted != 3 || calls.Load() != 3 {
 					t.Fatalf("admitted %d; engine calls %d, want 3", admitted, calls.Load())
 				}
-				if _, err := NewEnvironmentService(s, mock, testLogger(), cfg).CreateEnvironment(ctx, "b", "other", CreateEnvironmentInput{Image: "alpine"}); err != nil {
+				if _, err := NewEnvironmentService(s, mock, testkit.Logger(), cfg).CreateEnvironment(ctx, "b", "other", CreateEnvironmentInput{Image: "alpine"}); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -105,8 +107,8 @@ func TestQuotaDuringStartup(t *testing.T) {
 		ctx := t.Context()
 		cfg := quotaConfig(t, "ENVIRONMENTS", "1")
 		mock := &engine.MockEngine{}
-		svc := NewEnvironmentService(s, mock, testLogger(), cfg)
-		mock.CreateContainerFn = func(ctx context.Context, e *domain.Environment) (string, error) {
+		svc := NewEnvironmentService(s, mock, testkit.Logger(), cfg)
+		mock.CreateContainerFn = func(ctx context.Context, e *environment.Environment) (string, error) {
 			if err := svc.DestroyEnvironment(ctx, e.ID, e.UserID); err == nil {
 				t.Error("destroy released pending admission")
 			}
@@ -122,8 +124,8 @@ func TestQuotaCanceledRollback(t *testing.T) {
 	quotaStores(t, func(t *testing.T, s store.Store) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *domain.Environment) (string, error) { cancel(); return "", context.Canceled }}
-		svc := NewEnvironmentService(s, mock, testLogger(), quotaConfig(t, "ENVIRONMENTS", "1"))
+		mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) { cancel(); return "", context.Canceled }}
+		svc := NewEnvironmentService(s, mock, testkit.Logger(), quotaConfig(t, "ENVIRONMENTS", "1"))
 		if _, err := svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"}); !errors.Is(err, ErrCreateContainer) {
 			t.Fatal(err)
 		}
@@ -138,7 +140,7 @@ func TestQuotaCleanup(t *testing.T) {
 	quotaStores(t, func(t *testing.T, s store.Store) {
 		ctx := t.Context()
 		mock := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { return errors.New("busy") }}
-		svc := NewEnvironmentService(s, mock, testLogger(), quotaConfig(t, "ENVIRONMENTS", "1"))
+		svc := NewEnvironmentService(s, mock, testkit.Logger(), quotaConfig(t, "ENVIRONMENTS", "1"))
 		create := func() (*CreateEnvironmentResult, error) {
 			return svc.CreateEnvironment(ctx, "a", "user", CreateEnvironmentInput{Image: "alpine"})
 		}

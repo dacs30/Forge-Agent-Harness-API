@@ -12,6 +12,7 @@ import (
 	"haas/internal/app"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 )
 
 func TestSilentRESTExec(t *testing.T) {
@@ -21,7 +22,7 @@ func TestSilentRESTExec(t *testing.T) {
 				s, e, l, cfg, mgr := testDeps()
 				uid, _ := mgr.UserID(testAPIKey)
 				now := time.Now()
-				if err := s.Create(t.Context(), &domain.Environment{ID: "env", UserID: uid, Status: domain.StatusRunning, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+				if err := s.Create(t.Context(), &environment.Environment{ID: "env", UserID: uid, Status: environment.StatusRunning, LastUsedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
 					t.Fatal(err)
 				}
 				reader, writer := io.Pipe()

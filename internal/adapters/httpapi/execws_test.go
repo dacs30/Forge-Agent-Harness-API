@@ -19,6 +19,7 @@ import (
 	"haas/internal/app"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/store"
@@ -177,12 +178,12 @@ func drainUntilExit(t *testing.T, conn *websocket.Conn) (output string, exitData
 // seedRunningEnv creates a running environment in the store owned by userID.
 func seedRunningEnv(t *testing.T, s store.Store, id, userID string) {
 	t.Helper()
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:          id,
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container_" + id,
-		Spec:        domain.EnvironmentSpec{Image: "alpine:latest"},
+		Spec:        environment.Spec{Image: "alpine:latest"},
 		CreatedAt:   time.Now(),
 		LastUsedAt:  time.Now(),
 		ExpiresAt:   time.Now().Add(60 * time.Minute),
@@ -243,10 +244,10 @@ func TestExecWS_NotRunning(t *testing.T) {
 	userID, _ := mgr.UserID(testAPIKey)
 
 	// Seed a stopped environment.
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:         "env_stopped",
 		UserID:     userID,
-		Status:     domain.StatusStopped,
+		Status:     environment.StatusStopped,
 		CreatedAt:  time.Now(),
 		LastUsedAt: time.Now(),
 		ExpiresAt:  time.Now().Add(60 * time.Minute),
@@ -415,12 +416,12 @@ func TestExecWS_LastUsedAtUpdatedOnStart(t *testing.T) {
 	userID, _ := mgr.UserID(testAPIKey)
 
 	before := time.Now().Add(-5 * time.Minute) // seed with a stale timestamp
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:          "env_keepalive",
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container_env_keepalive",
-		Spec:        domain.EnvironmentSpec{Image: "alpine:latest"},
+		Spec:        environment.Spec{Image: "alpine:latest"},
 		CreatedAt:   time.Now(),
 		LastUsedAt:  before,
 		ExpiresAt:   time.Now().Add(60 * time.Minute),
@@ -459,7 +460,7 @@ func TestExecWS_DoesNotReviveStoppingEnvironment(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			env.Status, env.ExpiresAt = domain.StatusStopping, time.Now()
+			env.Status, env.ExpiresAt = environment.StatusStopping, time.Now()
 			return sess, s.Update(ctx, env)
 		},
 	}
@@ -477,7 +478,7 @@ func TestExecWS_DoesNotReviveStoppingEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env.Status != domain.StatusStopping || env.ExpiresAt.After(time.Now()) {
+	if env.Status != environment.StatusStopping || env.ExpiresAt.After(time.Now()) {
 		t.Fatalf("terminal revived the environment: status %q, expires %v", env.Status, env.ExpiresAt)
 	}
 }

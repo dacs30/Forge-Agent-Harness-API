@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/store"
 )
 
@@ -19,8 +20,8 @@ func copyJob(j *domain.Job) *domain.Job {
 func (s *Store) CreateJob(_ context.Context, job *domain.Job) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if env := s.envs[job.EnvironmentID]; env == nil || env.Status != domain.StatusRunning {
-		return store.ErrNotFound
+	if env := s.envs[job.EnvironmentID]; env == nil || env.Status != environment.StatusRunning {
+		return environment.ErrNotFound
 	}
 	if s.jobs[job.EnvironmentID] == nil {
 		s.jobs[job.EnvironmentID] = make(map[string]*domain.Job)

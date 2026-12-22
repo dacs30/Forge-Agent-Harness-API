@@ -6,17 +6,19 @@ import (
 	"io"
 
 	"haas/internal/domain"
+	"haas/internal/environment"
+	"haas/internal/file"
 )
 
 // MockEngine implements Engine for testing.
 type MockEngine struct {
-	CreateContainerFn     func(ctx context.Context, env *domain.Environment) (string, error)
+	CreateContainerFn     func(ctx context.Context, env *environment.Environment) (string, error)
 	StartContainerFn      func(ctx context.Context, containerID string) error
 	StopContainerFn       func(ctx context.Context, containerID string) error
 	ExecFn                func(ctx context.Context, containerID string, req domain.ExecRequest) (io.ReadCloser, error)
 	ExecInteractiveFn     func(ctx context.Context, containerID string, req domain.ExecRequest) (InteractiveSession, error)
 	ExecExitCodeFn        func(ctx context.Context, execID string) (int, error)
-	ListFilesFn           func(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error)
+	ListFilesFn           func(ctx context.Context, containerID string, path string) ([]file.Info, error)
 	ReadFileFn            func(ctx context.Context, containerID string, path string) (io.ReadCloser, error)
 	WriteFileFn           func(ctx context.Context, containerID string, path string, content io.Reader) error
 	ExtractArchiveFn      func(ctx context.Context, containerID, destDir string, tarStream io.Reader) error
@@ -29,7 +31,7 @@ type MockEngine struct {
 	ExtractedArchives []string
 }
 
-func (m *MockEngine) CreateContainer(ctx context.Context, env *domain.Environment) (string, error) {
+func (m *MockEngine) CreateContainer(ctx context.Context, env *environment.Environment) (string, error) {
 	if m.CreateContainerFn != nil {
 		return m.CreateContainerFn(ctx, env)
 	}
@@ -80,7 +82,7 @@ func (m *MockEngine) ExecExitCode(ctx context.Context, execID string) (int, erro
 	return 0, nil
 }
 
-func (m *MockEngine) ListFiles(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error) {
+func (m *MockEngine) ListFiles(ctx context.Context, containerID string, path string) ([]file.Info, error) {
 	if m.ListFilesFn != nil {
 		return m.ListFilesFn(ctx, containerID, path)
 	}

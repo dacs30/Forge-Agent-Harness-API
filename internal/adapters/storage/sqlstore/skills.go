@@ -5,15 +5,14 @@ import (
 	"database/sql"
 	"time"
 
-	"haas/internal/domain"
-	"haas/internal/store"
+	"haas/internal/skill"
 )
 
 const skillColumns = `id, user_id, tenant_id, name, size, created_at, updated_at`
 
 // UpsertSkill inserts a skill or, on (user_id, name) conflict, replaces its
 // archive while preserving the original id and created_at.
-func (s *Store) UpsertSkill(ctx context.Context, skill *domain.Skill, archive []byte) error {
+func (s *Store) UpsertSkill(ctx context.Context, skill *skill.Skill, archive []byte) error {
 	q := s.rebind(`
 		INSERT INTO skills (id, user_id, tenant_id, name, archive, size, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -38,17 +37,17 @@ func (s *Store) UpsertSkill(ctx context.Context, skill *domain.Skill, archive []
 	return nil
 }
 
-func (s *Store) getSkillByName(ctx context.Context, userID, name string) (*domain.Skill, error) {
+func (s *Store) getSkillByName(ctx context.Context, userID, name string) (*skill.Skill, error) {
 	q := s.rebind(`SELECT ` + skillColumns + ` FROM skills WHERE user_id = ? AND name = ?`)
 	row := s.db.QueryRowContext(ctx, q, userID, name)
-	skill, err := scanSkill(row)
+	sk, err := scanSkill(row)
 	if err == sql.ErrNoRows {
-		return nil, store.ErrNotFound
+		return nil, skill.ErrNotFound
 	}
-	return skill, err
+	return sk, err
 }
 
-func (s *Store) GetSkill(ctx context.Context, id, userID string) (*domain.Skill, error) {
+func (s *Store) GetSkill(ctx context.Context, id, userID string) (*skill.Skill, error) {
 	var q string
 	var args []any
 	if userID == "" {
@@ -59,11 +58,11 @@ func (s *Store) GetSkill(ctx context.Context, id, userID string) (*domain.Skill,
 		args = []any{id, userID}
 	}
 	row := s.db.QueryRowContext(ctx, q, args...)
-	skill, err := scanSkill(row)
+	sk, err := scanSkill(row)
 	if err == sql.ErrNoRows {
-		return nil, store.ErrNotFound
+		return nil, skill.ErrNotFound
 	}
-	return skill, err
+	return sk, err
 }
 
 func (s *Store) GetSkillArchive(ctx context.Context, id, userID string) ([]byte, error) {
@@ -79,12 +78,12 @@ func (s *Store) GetSkillArchive(ctx context.Context, id, userID string) ([]byte,
 	var archive []byte
 	err := s.db.QueryRowContext(ctx, q, args...).Scan(&archive)
 	if err == sql.ErrNoRows {
-		return nil, store.ErrNotFound
+		return nil, skill.ErrNotFound
 	}
 	return archive, err
 }
 
-func (s *Store) ListSkills(ctx context.Context, userID string) ([]*domain.Skill, error) {
+func (s *Store) ListSkills(ctx context.Context, userID string) ([]*skill.Skill, error) {
 	var q string
 	var args []any
 	base := `SELECT ` + skillColumns + ` FROM skills`
@@ -102,7 +101,7 @@ func (s *Store) ListSkills(ctx context.Context, userID string) ([]*domain.Skill,
 	return scanSkills(rows)
 }
 
-func (s *Store) ListSkillsByTenant(ctx context.Context, tenantID string) ([]*domain.Skill, error) {
+func (s *Store) ListSkillsByTenant(ctx context.Context, tenantID string) ([]*skill.Skill, error) {
 	q := s.rebind(`SELECT ` + skillColumns + ` FROM skills WHERE tenant_id = ?`)
 	rows, err := s.db.QueryContext(ctx, q, tenantID)
 	if err != nil {
@@ -131,13 +130,13 @@ func (s *Store) DeleteSkill(ctx context.Context, id, userID string) error {
 		return err
 	}
 	if n == 0 {
-		return store.ErrNotFound
+		return skill.ErrNotFound
 	}
 	return nil
 }
 
-func scanSkills(rows *sql.Rows) ([]*domain.Skill, error) {
-	var skills []*domain.Skill
+func scanSkills(rows *sql.Rows) ([]*skill.Skill, error) {
+	var skills []*skill.Skill
 	for rows.Next() {
 		skill, err := scanSkill(rows)
 		if err != nil {
@@ -148,8 +147,8 @@ func scanSkills(rows *sql.Rows) ([]*domain.Skill, error) {
 	return skills, rows.Err()
 }
 
-func scanSkill(row scanner) (*domain.Skill, error) {
-	var skill domain.Skill
+func scanSkill(row scanner) (*skill.Skill, error) {
+	var skill skill.Skill
 	var createdAt, updatedAt int64
 	err := row.Scan(&skill.ID, &skill.UserID, &skill.TenantID, &skill.Name, &skill.SizeBytes, &createdAt, &updatedAt)
 	if err != nil {

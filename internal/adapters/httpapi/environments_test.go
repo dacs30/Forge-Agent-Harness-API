@@ -14,8 +14,8 @@ import (
 	"haas/internal/adapters/httpapi"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/store"
@@ -153,10 +153,10 @@ func TestDestroyEnvironment(t *testing.T) {
 	userID, _ := mgr.UserID(testAPIKey)
 
 	// Create an environment in the store owned by the test user
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:          "env_test123",
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "container123",
 		CreatedAt:   time.Now(),
 		LastUsedAt:  time.Now(),
@@ -176,7 +176,7 @@ func TestDestroyEnvironment(t *testing.T) {
 
 	// Verify deleted from store
 	_, err := s.Get(context.Background(), "env_test123", userID)
-	if err != store.ErrNotFound {
+	if err != environment.ErrNotFound {
 		t.Fatalf("expected env to be deleted, got err: %v", err)
 	}
 }
@@ -201,10 +201,10 @@ func TestDestroyEnvironment_WrongTenant(t *testing.T) {
 	router := app.NewHandler(s, e, l, cfg, mgr)
 
 	// Create an environment owned by a different user
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:         "env_other",
 		UserID:     "other-user-id",
-		Status:     domain.StatusRunning,
+		Status:     environment.StatusRunning,
 		CreatedAt:  time.Now(),
 		LastUsedAt: time.Now(),
 		ExpiresAt:  time.Now().Add(60 * time.Minute),

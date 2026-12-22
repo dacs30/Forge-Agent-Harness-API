@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/file"
 	"haas/pkg/apitypes"
 )
 
@@ -118,11 +119,11 @@ func TestInstallSkillToEnvironment(t *testing.T) {
 	router := app.NewHandler(s, e, l, cfg, mgr)
 	userID, _ := mgr.UserID(testAPIKey)
 	now := time.Now()
-	if err := s.Create(context.Background(), &domain.Environment{
+	if err := s.Create(context.Background(), &environment.Environment{
 		ID:          "env_run",
 		TenantID:    userID,
 		UserID:      userID,
-		Status:      domain.StatusRunning,
+		Status:      environment.StatusRunning,
 		ContainerID: "c1",
 		CreatedAt:   now,
 		LastUsedAt:  now,
@@ -149,8 +150,8 @@ func TestInstallSkillToEnvironment(t *testing.T) {
 func TestListInstalledSkills(t *testing.T) {
 	s, _, l, cfg, mgr := testDeps()
 	mock := &engine.MockEngine{
-		ListFilesFn: func(_ context.Context, _, path string) ([]domain.FileInfo, error) {
-			return []domain.FileInfo{{Name: "pdf-tools", IsDir: true}}, nil
+		ListFilesFn: func(_ context.Context, _, path string) ([]file.Info, error) {
+			return []file.Info{{Name: "pdf-tools", IsDir: true}}, nil
 		},
 		ReadFileFn: func(_ context.Context, _, path string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader("---\nname: pdf-tools\ndescription: Work with PDFs\n---\n")), nil
@@ -159,8 +160,8 @@ func TestListInstalledSkills(t *testing.T) {
 	router := app.NewHandler(s, mock, l, cfg, mgr)
 	userID, _ := mgr.UserID(testAPIKey)
 	now := time.Now()
-	if err := s.Create(context.Background(), &domain.Environment{
-		ID: "env_run", TenantID: userID, UserID: userID, Status: domain.StatusRunning,
+	if err := s.Create(context.Background(), &environment.Environment{
+		ID: "env_run", TenantID: userID, UserID: userID, Status: environment.StatusRunning,
 		ContainerID: "c1", CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(time.Hour),
 	}); err != nil {
 		t.Fatalf("seed env: %v", err)

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"haas/internal/store"
+	"haas/internal/environment"
 
 	"github.com/google/uuid"
 )
@@ -15,7 +15,7 @@ import (
 // Times are stored as Unix seconds (BIGINT) to avoid driver/timezone inconsistencies.
 // EnvVars are stored as a JSON blob.
 type Store struct {
-	store.Activity
+	environment.Activity
 	db          *sql.DB
 	isPG        bool // true = use $N placeholders; false = use ?
 	idleTimeout time.Duration

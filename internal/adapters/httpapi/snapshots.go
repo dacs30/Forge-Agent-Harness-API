@@ -6,16 +6,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
-	"haas/internal/service"
-	"haas/internal/store"
+	"haas/internal/snapshot"
 )
 
 type SnapshotHandler struct {
-	service *service.SnapshotService
+	service *snapshot.Service
 }
 
-func NewSnapshotHandler(svc *service.SnapshotService) *SnapshotHandler {
+func NewSnapshotHandler(svc *snapshot.Service) *SnapshotHandler {
 	return &SnapshotHandler{service: svc}
 }
 
@@ -34,7 +34,7 @@ func (h *SnapshotHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Label is optional — ignore decode error and proceed with empty label.
 	_ = decodeJSON(r, &req)
 
-	snap, err := h.service.CreateSnapshot(r.Context(), tenantID, userID, envID, req.Label)
+	snap, err := h.service.Create(r.Context(), tenantID, userID, envID, req.Label)
 	if err != nil {
 		writeCreateSnapshotError(w, err)
 		return
@@ -48,7 +48,7 @@ func (h *SnapshotHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *SnapshotHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 
-	snaps, err := h.service.ListSnapshots(r.Context(), userID)
+	snaps, err := h.service.List(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list snapshots")
 		return
@@ -62,7 +62,7 @@ func (h *SnapshotHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	snap, err := h.service.GetSnapshot(r.Context(), id, userID)
+	snap, err := h.service.Get(r.Context(), id, userID)
 	if err != nil {
 		writeGetSnapshotError(w, err)
 		return
@@ -75,7 +75,7 @@ func (h *SnapshotHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *SnapshotHandler) ListTenant(w http.ResponseWriter, r *http.Request) {
 	tenantID := auth.TenantIDFromContext(r.Context())
 
-	snaps, err := h.service.ListTenantSnapshots(r.Context(), tenantID)
+	snaps, err := h.service.ListTenant(r.Context(), tenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list snapshots")
 		return
@@ -89,7 +89,7 @@ func (h *SnapshotHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	if err := h.service.DeleteSnapshot(r.Context(), id, userID); err != nil {
+	if err := h.service.Delete(r.Context(), id, userID); err != nil {
 		writeDeleteSnapshotError(w, err)
 		return
 	}
@@ -99,13 +99,13 @@ func (h *SnapshotHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 func writeCreateSnapshotError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")
-	case errors.Is(err, service.ErrGetEnvironment):
+	case errors.Is(err, environment.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get environment")
-	case errors.Is(err, service.ErrEnvironmentNotRunning):
-		writeError(w, http.StatusConflict, service.ErrEnvironmentNotRunning.Error())
-	case errors.Is(err, service.ErrStoreSnapshot):
+	case errors.Is(err, environment.ErrNotRunning):
+		writeError(w, http.StatusConflict, "environment must be running to create a snapshot")
+	case errors.Is(err, snapshot.ErrStore):
 		writeError(w, http.StatusInternalServerError, "failed to store snapshot")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to create snapshot")
@@ -113,7 +113,7 @@ func writeCreateSnapshotError(w http.ResponseWriter, err error) {
 }
 
 func writeGetSnapshotError(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, snapshot.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "snapshot not found")
 		return
 	}
@@ -122,9 +122,9 @@ func writeGetSnapshotError(w http.ResponseWriter, err error) {
 
 func writeDeleteSnapshotError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, snapshot.ErrNotFound):
 		writeError(w, http.StatusNotFound, "snapshot not found")
-	case errors.Is(err, service.ErrGetSnapshot):
+	case errors.Is(err, snapshot.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get snapshot")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to delete snapshot")

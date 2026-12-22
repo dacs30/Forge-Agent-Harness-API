@@ -20,6 +20,8 @@ import (
 
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/file"
 	"haas/internal/platform/config"
 )
 
@@ -59,7 +61,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Engine, error) {
 	}, nil
 }
 
-func (e *Engine) CreateContainer(ctx context.Context, env *domain.Environment) (string, error) {
+func (e *Engine) CreateContainer(ctx context.Context, env *environment.Environment) (string, error) {
 	if !env.Spec.NetworkPolicy.Valid() {
 		return "", fmt.Errorf("unsupported network policy %q", env.Spec.NetworkPolicy)
 	}
@@ -93,7 +95,7 @@ func (e *Engine) CreateContainer(ctx context.Context, env *domain.Environment) (
 	return resp.ID, nil
 }
 
-func containerConfig(env *domain.Environment, deploymentID string) *container.Config {
+func containerConfig(env *environment.Environment, deploymentID string) *container.Config {
 	envVars := make([]string, 0, len(env.Spec.EnvVars))
 	for k, v := range env.Spec.EnvVars {
 		envVars = append(envVars, k+"="+v)
@@ -293,7 +295,7 @@ func (e *Engine) ExecExitCode(ctx context.Context, execID string) (int, error) {
 	return inspect.ExitCode, nil
 }
 
-func (e *Engine) ListFiles(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error) {
+func (e *Engine) ListFiles(ctx context.Context, containerID string, path string) ([]file.Info, error) {
 	if path == "" {
 		path = "/"
 	}
@@ -312,8 +314,8 @@ func (e *Engine) ListFiles(ctx context.Context, containerID string, path string)
 	return parseFileList(path, out), nil
 }
 
-func parseFileList(basePath, output string) []domain.FileInfo {
-	var files []domain.FileInfo
+func parseFileList(basePath, output string) []file.Info {
+	var files []file.Info
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if line == "" {
 			continue
@@ -338,7 +340,7 @@ func parseFileList(basePath, output string) []domain.FileInfo {
 		}
 		filePath += name
 
-		files = append(files, domain.FileInfo{
+		files = append(files, file.Info{
 			Name:    name,
 			Path:    filePath,
 			Size:    size,
@@ -349,8 +351,8 @@ func parseFileList(basePath, output string) []domain.FileInfo {
 	return files
 }
 
-func parseLSOutput(basePath, output string) []domain.FileInfo {
-	var files []domain.FileInfo
+func parseLSOutput(basePath, output string) []file.Info {
+	var files []file.Info
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if line == "" || strings.HasPrefix(line, "total") {
 			continue
@@ -375,7 +377,7 @@ func parseLSOutput(basePath, output string) []domain.FileInfo {
 		}
 		filePath += name
 
-		files = append(files, domain.FileInfo{
+		files = append(files, file.Info{
 			Name:    name,
 			Path:    filePath,
 			Size:    size,

@@ -6,22 +6,28 @@ import (
 
 	"haas/internal/adapters/httpapi"
 	"haas/internal/engine"
+	"haas/internal/environment"
+	"haas/internal/file"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/service"
+	"haas/internal/skill"
+	"haas/internal/snapshot"
 	"haas/internal/store"
 )
 
 // NewServices builds every use case on one store and container engine.
 func NewServices(s store.Store, e engine.Engine, logger *slog.Logger, cfg *config.Config) httpapi.Services {
 	e = engine.Traced{Engine: e}
+	envs := environment.NewService(s, logger)
 	return httpapi.Services{
-		Environments: service.NewEnvironmentService(s, e, logger, cfg),
+		Lifecycle:    service.NewEnvironmentService(s, e, logger, cfg),
+		Environments: envs,
 		Exec:         service.NewExecService(s, e, logger),
 		Jobs:         service.NewJobService(s, e, logger, cfg),
-		Files:        service.NewFileService(s, e, logger, cfg.MaxFileUploadMB<<20, cfg.MaxFileDownloadMB<<20),
-		Snapshots:    service.NewSnapshotService(s, e, logger),
-		Skills:       service.NewSkillService(s, e, logger, cfg.SkillsDir, cfg.MaxSkillMB<<20),
+		Files:        file.NewService(envs, e, logger, cfg.MaxFileUploadMB<<20, cfg.MaxFileDownloadMB<<20),
+		Snapshots:    snapshot.NewService(envs, s, e, logger),
+		Skills:       skill.NewService(envs, s, e, logger, cfg.SkillsDir, cfg.MaxSkillMB<<20),
 		Store:        s,
 		Engine:       e,
 	}

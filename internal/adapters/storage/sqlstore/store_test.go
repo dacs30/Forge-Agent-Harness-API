@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"haas/internal/domain"
-	"haas/internal/store"
+	"haas/internal/environment"
+	"haas/internal/snapshot"
 
 	_ "modernc.org/sqlite"
 )
@@ -36,16 +36,16 @@ func TestStore_CRUD(t *testing.T) {
 		t.Fatalf("bootstrap user: %v", err)
 	}
 
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID:     "env_test1",
 		UserID: testUserID,
-		Status: domain.StatusRunning,
-		Spec: domain.EnvironmentSpec{
+		Status: environment.StatusRunning,
+		Spec: environment.Spec{
 			Image:         "alpine:latest",
 			CPU:           1.0,
 			MemoryMB:      512,
 			DiskMB:        2048,
-			NetworkPolicy: domain.NetworkNone,
+			NetworkPolicy: environment.NetworkNone,
 			EnvVars:       map[string]string{"FOO": "bar"},
 		},
 		CreatedAt:  time.Now().UTC().Truncate(time.Second),
@@ -74,13 +74,13 @@ func TestStore_CRUD(t *testing.T) {
 	}
 
 	// Update
-	env.Status = domain.StatusStopped
+	env.Status = environment.StatusStopped
 	env.ContainerID = "container123"
 	if err := s.Update(ctx, env); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	got, _ = s.Get(ctx, env.ID, "")
-	if got.Status != domain.StatusStopped {
+	if got.Status != environment.StatusStopped {
 		t.Fatalf("Status: want stopped, got %s", got.Status)
 	}
 	if got.ContainerID != "container123" {
@@ -101,8 +101,8 @@ func TestStore_CRUD(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 	_, err = s.Get(ctx, env.ID, "")
-	if err != store.ErrNotFound {
-		t.Fatalf("after delete: want store.ErrNotFound, got %v", err)
+	if err != environment.ErrNotFound {
+		t.Fatalf("after delete: want environment.ErrNotFound, got %v", err)
 	}
 }
 
@@ -111,13 +111,13 @@ func TestStore_NotFound(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := s.Get(ctx, "nonexistent", "")
-	if err != store.ErrNotFound {
-		t.Fatalf("Get: want store.ErrNotFound, got %v", err)
+	if err != environment.ErrNotFound {
+		t.Fatalf("Get: want environment.ErrNotFound, got %v", err)
 	}
 
-	err = s.Update(ctx, &domain.Environment{ID: "nonexistent"})
-	if err != store.ErrNotFound {
-		t.Fatalf("Update: want store.ErrNotFound, got %v", err)
+	err = s.Update(ctx, &environment.Environment{ID: "nonexistent"})
+	if err != environment.ErrNotFound {
+		t.Fatalf("Update: want environment.ErrNotFound, got %v", err)
 	}
 }
 
@@ -134,20 +134,20 @@ func TestStore_TenantIsolation(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
-	envA := &domain.Environment{
+	envA := &environment.Environment{
 		ID:         "env_aaa",
 		UserID:     "user-a",
-		Status:     domain.StatusRunning,
-		Spec:       domain.EnvironmentSpec{Image: "alpine:latest", NetworkPolicy: domain.NetworkNone},
+		Status:     environment.StatusRunning,
+		Spec:       environment.Spec{Image: "alpine:latest", NetworkPolicy: environment.NetworkNone},
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(60 * time.Minute),
 	}
-	envB := &domain.Environment{
+	envB := &environment.Environment{
 		ID:         "env_bbb",
 		UserID:     "user-b",
-		Status:     domain.StatusRunning,
-		Spec:       domain.EnvironmentSpec{Image: "alpine:latest", NetworkPolicy: domain.NetworkNone},
+		Status:     environment.StatusRunning,
+		Spec:       environment.Spec{Image: "alpine:latest", NetworkPolicy: environment.NetworkNone},
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(60 * time.Minute),
@@ -161,8 +161,8 @@ func TestStore_TenantIsolation(t *testing.T) {
 	}
 
 	// user-b cannot Get user-a's env
-	if _, err := s.Get(ctx, envA.ID, "user-b"); err != store.ErrNotFound {
-		t.Fatalf("Get(envA, user-b): want store.ErrNotFound, got %v", err)
+	if _, err := s.Get(ctx, envA.ID, "user-b"); err != environment.ErrNotFound {
+		t.Fatalf("Get(envA, user-b): want environment.ErrNotFound, got %v", err)
 	}
 
 	// user-a can Get their own env
@@ -180,8 +180,8 @@ func TestStore_TenantIsolation(t *testing.T) {
 	}
 
 	// user-b cannot Delete user-a's env
-	if err := s.Delete(ctx, envA.ID, "user-b"); err != store.ErrNotFound {
-		t.Fatalf("Delete(envA, user-b): want store.ErrNotFound, got %v", err)
+	if err := s.Delete(ctx, envA.ID, "user-b"); err != environment.ErrNotFound {
+		t.Fatalf("Delete(envA, user-b): want environment.ErrNotFound, got %v", err)
 	}
 
 	// user-a can Delete their own env
@@ -195,8 +195,8 @@ func TestStore_TenantIsolation(t *testing.T) {
 	}
 	crossUpdate := *envA
 	crossUpdate.UserID = "user-b"
-	if err := s.Update(ctx, &crossUpdate); err != store.ErrNotFound {
-		t.Fatalf("Update(envA as user-b): want store.ErrNotFound, got %v", err)
+	if err := s.Update(ctx, &crossUpdate); err != environment.ErrNotFound {
+		t.Fatalf("Update(envA as user-b): want environment.ErrNotFound, got %v", err)
 	}
 }
 
@@ -225,17 +225,17 @@ func TestStore_ListByTenant(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	makeEnv := func(id, tenantID, userID string) *domain.Environment {
-		return &domain.Environment{
+	makeEnv := func(id, tenantID, userID string) *environment.Environment {
+		return &environment.Environment{
 			ID: id, TenantID: tenantID, UserID: userID,
-			Status:    domain.StatusRunning,
-			Spec:      domain.EnvironmentSpec{Image: "alpine:latest", NetworkPolicy: domain.NetworkNone},
+			Status:    environment.StatusRunning,
+			Spec:      environment.Spec{Image: "alpine:latest", NetworkPolicy: environment.NetworkNone},
 			CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(60 * time.Minute),
 		}
 	}
 
 	// Two end-users under tenant-x, one under tenant-y.
-	for _, e := range []*domain.Environment{
+	for _, e := range []*environment.Environment{
 		makeEnv("env_alice", "tenant-x", "user-alice"),
 		makeEnv("env_bob", "tenant-x", "user-bob"),
 		makeEnv("env_other", "tenant-y", "user-other"),
@@ -269,15 +269,15 @@ func TestStore_ListSnapshotsByTenant(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	makeSnap := func(id, tenantID, userID string) *domain.Snapshot {
-		return &domain.Snapshot{
+	makeSnap := func(id, tenantID, userID string) *snapshot.Snapshot {
+		return &snapshot.Snapshot{
 			ID: id, TenantID: tenantID, UserID: userID,
 			EnvironmentID: "env_" + id, ImageID: "img_" + id,
 			CreatedAt: now,
 		}
 	}
 
-	for _, snap := range []*domain.Snapshot{
+	for _, snap := range []*snapshot.Snapshot{
 		makeSnap("snap_alice", "tenant-x", "user-alice"),
 		makeSnap("snap_bob", "tenant-x", "user-bob"),
 		makeSnap("snap_other", "tenant-y", "user-other"),
@@ -392,32 +392,32 @@ func TestStore_ListExpired(t *testing.T) {
 		t.Fatalf("bootstrap user: %v", err)
 	}
 
-	active := &domain.Environment{
+	active := &environment.Environment{
 		ID:         "env_active",
 		UserID:     testUserID,
-		Status:     domain.StatusRunning,
+		Status:     environment.StatusRunning,
 		CreatedAt:  now,
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(30 * time.Minute),
 	}
-	idle := &domain.Environment{
+	idle := &environment.Environment{
 		ID:         "env_idle",
 		UserID:     testUserID,
-		Status:     domain.StatusRunning,
+		Status:     environment.StatusRunning,
 		CreatedAt:  now.Add(-20 * time.Minute),
 		LastUsedAt: now.Add(-10 * time.Minute), // idle 10 min, timeout is 5 min
 		ExpiresAt:  now.Add(10 * time.Minute),
 	}
-	expired := &domain.Environment{
+	expired := &environment.Environment{
 		ID:         "env_expired",
 		UserID:     testUserID,
-		Status:     domain.StatusRunning,
+		Status:     environment.StatusRunning,
 		CreatedAt:  now.Add(-60 * time.Minute),
 		LastUsedAt: now,
 		ExpiresAt:  now.Add(-1 * time.Minute), // past max lifetime
 	}
 
-	for _, e := range []*domain.Environment{active, idle, expired} {
+	for _, e := range []*environment.Environment{active, idle, expired} {
 		if err := s.Create(ctx, e); err != nil {
 			t.Fatalf("create %s: %v", e.ID, err)
 		}

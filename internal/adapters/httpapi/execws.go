@@ -15,6 +15,7 @@ import (
 
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/telemetry"
 	"haas/internal/store"
@@ -78,7 +79,7 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 
 	env, err := h.store.Get(r.Context(), id, userID)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, environment.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "environment not found")
 			return
 		}
@@ -86,7 +87,7 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if env.Status != domain.StatusRunning {
+	if env.Status != environment.StatusRunning {
 		writeError(w, http.StatusConflict, "environment is not running")
 		return
 	}

@@ -5,13 +5,14 @@ import (
 	"io"
 
 	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/platform/telemetry"
 )
 
 // Traced instruments the lifecycle and execution boundary, not Docker HTTP payloads.
 type Traced struct{ Engine }
 
-func (e Traced) CreateContainer(ctx context.Context, env *domain.Environment) (id string, err error) {
+func (e Traced) CreateContainer(ctx context.Context, env *environment.Environment) (id string, err error) {
 	ctx, span := telemetry.Start(ctx, "engine.create")
 	defer func() { telemetry.End(span, err) }()
 	return e.Engine.CreateContainer(ctx, env)

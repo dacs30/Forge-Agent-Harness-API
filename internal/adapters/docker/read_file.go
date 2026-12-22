@@ -12,7 +12,7 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 
 	"haas/internal/adapters/docker/jobproto"
-	"haas/internal/engine"
+	"haas/internal/file"
 )
 
 // How long the container may take to open a file, and to report a failed read.
@@ -103,13 +103,13 @@ func (e *Engine) execExit(ctx context.Context, execID string) (int, error) {
 func fileError(reason string) error {
 	switch reason {
 	case jobproto.FileNotFound:
-		return engine.ErrFileNotFound
+		return file.ErrNotFound
 	case jobproto.FileNotRegular:
-		return engine.ErrFileNotRegular
+		return file.ErrNotRegular
 	case jobproto.FileTooLarge:
-		return engine.ErrFileTooLarge
+		return file.ErrTooLarge
 	case jobproto.FileDenied:
-		return engine.ErrFileDenied
+		return file.ErrDenied
 	}
 	return errors.New("the file could not be read")
 }

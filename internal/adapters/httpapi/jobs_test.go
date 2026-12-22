@@ -15,6 +15,7 @@ import (
 	"haas/internal/app"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/environment"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 )
@@ -81,7 +82,9 @@ func TestJobsAPI(t *testing.T) {
 	if got := do("POST", "env/jobs/"+job.ID+"/cancel", "", 200); !strings.Contains(got, `"state":"cancelled"`) || strings.Contains(got, "exec-") {
 		t.Fatal(got)
 	}
-	e.CreateJobFn = func(context.Context, string, domain.JobSpec) (string, error) { return "", engine.ErrHelperUnavailable }
+	e.CreateJobFn = func(context.Context, string, domain.JobSpec) (string, error) {
+		return "", environment.ErrHelperUnavailable
+	}
 	do("POST", "env/jobs", `{"command":["a"]}`, 501)
 	e.CreateJobFn = func(context.Context, string, domain.JobSpec) (string, error) { return "", errors.New("secret") }
 	if got := do("POST", "env/jobs", `{"command":["a"]}`, 500); strings.Contains(got, "secret") {

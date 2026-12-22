@@ -9,7 +9,7 @@ import (
 
 	"github.com/docker/docker/client"
 
-	"haas/internal/domain"
+	"haas/internal/environment"
 	"haas/internal/platform/config"
 )
 
@@ -74,9 +74,9 @@ func TestStopContainerRemovalErrors(t *testing.T) {
 }
 
 func TestContainerConfig_DefaultsToWorkspace(t *testing.T) {
-	env := &domain.Environment{
+	env := &environment.Environment{
 		ID: "env_test",
-		Spec: domain.EnvironmentSpec{
+		Spec: environment.Spec{
 			Image: "alpine:latest",
 			EnvVars: map[string]string{
 				"FOO": "bar",
