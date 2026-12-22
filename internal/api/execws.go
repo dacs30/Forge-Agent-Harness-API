@@ -187,8 +187,8 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 			case <-ctx.Done():
 				return
 			case <-keepAlive.C:
-				env.LastUsedAt = time.Now()
-				if err := h.store.Update(context.Background(), env); err != nil {
+				// Not Update: env may be stale by now and would overwrite newer changes.
+				if err := h.store.Touch(ctx, env.ID, env.UserID); err != nil {
 					h.logger.Warn("failed to refresh last-used during ws session", "error", err, "env_id", id)
 				}
 			}
@@ -196,8 +196,7 @@ func (h *ExecWSHandler) ExecWS(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// Record initial session start.
-	env.LastUsedAt = time.Now()
-	if err := h.store.Update(r.Context(), env); err != nil {
+	if err := h.store.Touch(r.Context(), env.ID, env.UserID); err != nil {
 		h.logger.Error("failed to update last used time", "error", err, "env_id", id)
 	}
 

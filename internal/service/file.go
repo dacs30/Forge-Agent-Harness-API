@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"haas/internal/domain"
 	"haas/internal/engine"
@@ -139,8 +138,8 @@ func (s *FileService) getRunningEnv(ctx context.Context, id, userID string) (*do
 }
 
 func (s *FileService) updateLastUsed(ctx context.Context, env *domain.Environment) {
-	env.LastUsedAt = time.Now()
-	if err := s.store.Update(ctx, env); err != nil {
+	// Not Update: env may be stale by now and would overwrite newer changes.
+	if err := s.store.Touch(ctx, env.ID, env.UserID); err != nil {
 		s.logger.Error("failed to update environment last used time", "error", err, "env_id", env.ID)
 	}
 }
