@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"haas/internal/domain"
-	"haas/internal/telemetry"
+	"haas/internal/platform/telemetry"
 )
 
 // ErrJobNotStarted means that the runtime rejected a start, so nothing runs.

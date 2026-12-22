@@ -63,3 +63,10 @@ type Engine interface {
 
 	JobEngine
 }
+
+// ContainerInfo is a container as found at startup. Owned means that this
+// deployment created it.
+type ContainerInfo struct {
+	ID, EnvID, State string
+	Owned            bool
+}

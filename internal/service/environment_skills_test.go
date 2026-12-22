@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
@@ -158,7 +159,7 @@ func TestCreateEnvironment_ReportsSkillFailures(t *testing.T) {
 		// so it must still carry the failures.
 		for _, updateFails := range []bool{false, true} {
 			t.Run(tc.name, func(t *testing.T) {
-				mem := store.NewMemoryStore(time.Hour, time.Hour)
+				mem := memory.New(time.Hour, time.Hour)
 				registerSkills(t, mem, "user", "alpha", "beta")
 				var s store.Store = &admitCountStore{Store: mem, listErr: tc.listErr, archiveErr: tc.archiveErr}
 				if updateFails {

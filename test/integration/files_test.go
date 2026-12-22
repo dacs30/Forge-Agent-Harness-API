@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"haas/internal/config"
+	"haas/internal/platform/config"
 	"haas/pkg/apitypes"
 )
 

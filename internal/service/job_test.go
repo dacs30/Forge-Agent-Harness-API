@@ -9,15 +9,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"haas/internal/config"
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
 	"haas/internal/store"
 )
 
 type jobFixture struct {
 	*JobService
-	store   *store.MemoryStore
+	store   *memory.Store
 	engine  *engine.MockEngine
 	mu      sync.Mutex
 	results map[string]domain.JobResult // what the engine observes; default running
@@ -27,7 +28,7 @@ type jobFixture struct {
 
 func newJobFixture(t *testing.T, limits config.JobLimits) *jobFixture {
 	t.Helper()
-	f := &jobFixture{store: store.NewMemoryStore(10*time.Minute, time.Hour), engine: &engine.MockEngine{}, results: map[string]domain.JobResult{}}
+	f := &jobFixture{store: memory.New(10*time.Minute, time.Hour), engine: &engine.MockEngine{}, results: map[string]domain.JobResult{}}
 	f.engine.CreateJobFn = func(_ context.Context, _ string, spec domain.JobSpec) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

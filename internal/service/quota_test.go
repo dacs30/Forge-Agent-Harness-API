@@ -10,16 +10,19 @@ import (
 	"testing"
 	"time"
 
-	"haas/internal/config"
+	_ "modernc.org/sqlite"
+
+	"haas/internal/adapters/storage/memory"
+	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
 	"haas/internal/store"
-	_ "modernc.org/sqlite"
 )
 
 func quotaStores(t *testing.T, test func(*testing.T, store.Store)) {
 	t.Helper()
-	t.Run("memory", func(t *testing.T) { test(t, store.NewMemoryStore(time.Hour, time.Hour)) })
+	t.Run("memory", func(t *testing.T) { test(t, memory.New(time.Hour, time.Hour)) })
 	t.Run("sqlite", func(t *testing.T) {
 		db, err := sql.Open("sqlite", t.TempDir()+"/test.db?_pragma=busy_timeout(5000)")
 		if err != nil {
@@ -30,7 +33,7 @@ func quotaStores(t *testing.T, test func(*testing.T, store.Store)) {
 				t.Error(err)
 			}
 		})
-		s, err := store.NewSQLStore(db, "sqlite", time.Hour, time.Hour)
+		s, err := sqlstore.New(db, "sqlite", time.Hour, time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}

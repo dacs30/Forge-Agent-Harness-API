@@ -7,15 +7,15 @@ import (
 	"haas/internal/domain"
 )
 
-// Commands belong to the attached server process, not persistent state.
+// Activity tracks commands in progress. They belong to the attached server process, not persistent state.
 // A restart must never leave a permanent idle exemption.
-type activity struct {
+type Activity struct {
 	mu       sync.Mutex
 	commands map[string]int
 	reaping  map[string]bool
 }
 
-func (a *activity) BeginCommand(id string) func() {
+func (a *Activity) BeginCommand(id string) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.reaping[id] {
@@ -35,11 +35,12 @@ func (a *activity) BeginCommand(id string) func() {
 	}
 }
 
-func (a *activity) protected(env *domain.Environment) bool {
+func (a *Activity) protected(env *domain.Environment) bool {
 	return a.commands[env.ID] > 0 && time.Now().Before(env.ExpiresAt)
 }
 
-func (a *activity) filterIdle(rows []*domain.Environment) []*domain.Environment {
+// FilterIdle drops environments with commands in progress.
+func (a *Activity) FilterIdle(rows []*domain.Environment) []*domain.Environment {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	result := rows[:0]
@@ -53,7 +54,7 @@ func (a *activity) filterIdle(rows []*domain.Environment) []*domain.Environment 
 
 // ClaimExpiry closes the race between listing candidates and stopping Docker.
 // New commands are excluded while the reaper rechecks the row and removes it.
-func (a *activity) ClaimExpiry(env *domain.Environment) func() {
+func (a *Activity) ClaimExpiry(env *domain.Environment) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.protected(env) || a.reaping[env.ID] {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
@@ -13,7 +14,7 @@ import (
 
 func TestSnapshotService_CreateSnapshot_CleansUpImageOnStoreFailure(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	seedRunningEnv(t, mem, "env_test", "tenant", "user")
 
 	var deletedImageID string
@@ -38,7 +39,7 @@ func TestSnapshotService_CreateSnapshot_CleansUpImageOnStoreFailure(t *testing.T
 
 func TestSnapshotService_DeleteSnapshot_IgnoresImageDeleteFailure(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	if err := mem.CreateSnapshot(ctx, &domain.Snapshot{
 		ID:        "snap_test",
 		TenantID:  "tenant",
@@ -65,7 +66,7 @@ func TestSnapshotService_DeleteSnapshot_IgnoresImageDeleteFailure(t *testing.T) 
 
 func TestSnapshotService_CreateSnapshot_RequiresRunningEnvironment(t *testing.T) {
 	ctx := context.Background()
-	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	mem := memory.New(10*time.Minute, 60*time.Minute)
 	if err := mem.Create(ctx, &domain.Environment{
 		ID:         "env_stopped",
 		TenantID:   "tenant",

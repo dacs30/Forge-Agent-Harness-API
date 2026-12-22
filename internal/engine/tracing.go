@@ -5,7 +5,7 @@ import (
 	"io"
 
 	"haas/internal/domain"
-	"haas/internal/telemetry"
+	"haas/internal/platform/telemetry"
 )
 
 // Traced instruments the lifecycle and execution boundary, not Docker HTTP payloads.

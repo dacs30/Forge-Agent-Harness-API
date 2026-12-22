@@ -1,6 +1,6 @@
 // Command haas-job supervises one background job inside a container. HaaS
 // copies it into the container and starts it with a detached exec.
-// See docs/jobs.md for the design and internal/jobproto for the file format.
+// See docs/jobs.md for the design and internal/adapters/docker/jobproto for the file format.
 package main
 
 import (
@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"haas/internal/adapters/docker/jobproto"
 	"haas/internal/domain"
-	"haas/internal/jobproto"
 )
 
 const (

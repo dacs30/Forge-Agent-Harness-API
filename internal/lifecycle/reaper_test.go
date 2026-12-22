@@ -11,15 +11,17 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/telemetry"
 	"haas/internal/store"
-	"haas/internal/telemetry"
 )
 
 func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
 	ctx := t.Context()
-	s := store.NewMemoryStore(time.Minute, time.Hour)
+	s := memory.New(time.Minute, time.Hour)
 	env := &domain.Environment{ID: "active", UserID: "user", ContainerID: "live", Status: domain.StatusRunning, LastUsedAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(time.Hour)}
 	if err := s.Create(ctx, env); err != nil {
 		t.Fatal(err)
@@ -51,7 +53,7 @@ func TestReaperRechecksActiveAndCompletedCandidates(t *testing.T) {
 
 func TestReaper_RetriesFailedRemoval(t *testing.T) {
 	ctx := t.Context()
-	s := store.NewMemoryStore(time.Hour, time.Hour)
+	s := memory.New(time.Hour, time.Hour)
 	env := &domain.Environment{ID: "expired", UserID: "user", ContainerID: "container", Status: domain.StatusRunning}
 	if err := s.Create(ctx, env); err != nil {
 		t.Fatal(err)
@@ -97,7 +99,7 @@ func TestReaper_RetriesFailedRemoval(t *testing.T) {
 }
 
 func TestReaper_ReapsExpiredEnvironments(t *testing.T) {
-	s := store.NewMemoryStore(1*time.Millisecond, 1*time.Millisecond)
+	s := memory.New(1*time.Millisecond, 1*time.Millisecond)
 	stoppedContainers := make([]string, 0)
 	e := &engine.MockEngine{
 		StopContainerFn: func(ctx context.Context, containerID string) error {

@@ -19,7 +19,6 @@ import (
 	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/store"
-	"haas/internal/supervisor"
 )
 
 var (
@@ -159,7 +158,7 @@ func (s *SkillService) ListInstalledSkills(ctx context.Context, envID, userID st
 		}
 		dir := path.Join(s.skillsDir, entry.Name)
 		manifest, err := s.engine.ReadFile(ctx, env.ContainerID, path.Join(dir, skillManifest), s.maxArchiveBytes)
-		if errors.Is(err, supervisor.ErrUnavailable) {
+		if errors.Is(err, engine.ErrHelperUnavailable) {
 			return nil, err // do not report that nothing is installed
 		}
 		if err != nil {

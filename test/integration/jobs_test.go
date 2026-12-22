@@ -18,13 +18,13 @@ import (
 	"github.com/docker/docker/client"
 	_ "modernc.org/sqlite"
 
-	"haas/internal/api"
-	"haas/internal/auth"
-	"haas/internal/config"
-	"haas/internal/engine"
+	"haas/internal/adapters/docker"
+	"haas/internal/adapters/storage/sqlstore"
+	"haas/internal/app"
 	"haas/internal/lifecycle"
+	"haas/internal/platform/auth"
+	"haas/internal/platform/config"
 	"haas/internal/service"
-	"haas/internal/store"
 	"haas/pkg/apitypes"
 	"haas/pkg/sdk"
 	"haas/test/testutil"
@@ -40,8 +40,8 @@ type jobServer struct {
 	t     *testing.T
 	cfg   *config.Config
 	db    *sql.DB
-	store *store.SQLStore
-	eng   *engine.DockerEngine
+	store *sqlstore.Store
+	eng   *docker.Engine
 	http  *httptest.Server
 	*sdk.Client
 }
@@ -69,16 +69,16 @@ func (s *jobServer) start() {
 	if s.db, err = sql.Open("sqlite", s.cfg.DBURL); err != nil {
 		s.t.Fatal(err)
 	}
-	if s.store, err = store.NewSQLStore(s.db, "sqlite", s.cfg.IdleTimeout, s.cfg.MaxLifetime); err != nil {
+	if s.store, err = sqlstore.New(s.db, "sqlite", s.cfg.IdleTimeout, s.cfg.MaxLifetime); err != nil {
 		s.t.Fatal(err)
 	}
-	if s.eng, err = engine.NewDockerEngine(s.cfg, slog.Default()); err != nil {
+	if s.eng, err = docker.New(s.cfg, slog.Default()); err != nil {
 		s.t.Fatal(err)
 	}
 	if err := lifecycle.Reconcile(s.t.Context(), s.store, s.eng, true); err != nil {
 		s.t.Fatal(err)
 	}
-	s.http = httptest.NewServer(api.NewRouter(s.store, s.eng, slog.Default(), s.cfg, auth.New(s.cfg.APIKeys)))
+	s.http = httptest.NewServer(app.NewHandler(s.store, s.eng, slog.Default(), s.cfg, auth.New(s.cfg.APIKeys)))
 	s.Client = sdk.New(s.http.URL, integrationAPIKey)
 }
 

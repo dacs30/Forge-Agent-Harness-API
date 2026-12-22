@@ -8,17 +8,17 @@ import (
 	"testing/synctest"
 	"time"
 
-	"haas/internal/config"
+	"haas/internal/adapters/storage/memory"
 	"haas/internal/domain"
 	"haas/internal/engine"
+	"haas/internal/platform/config"
 	"haas/internal/service"
-	"haas/internal/store"
 )
 
 func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		s := store.NewMemoryStore(10*time.Minute, 3*time.Hour)
+		s := memory.New(10*time.Minute, 3*time.Hour)
 		stops := 0
 		e := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { stops++; return nil }}
 		seed := func() {

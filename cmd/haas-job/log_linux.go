@@ -4,7 +4,7 @@ import (
 	"os"
 	"sync"
 
-	"haas/internal/jobproto"
+	"haas/internal/adapters/docker/jobproto"
 )
 
 // segmentLog keeps the most recent output of one stream in a bounded set of
