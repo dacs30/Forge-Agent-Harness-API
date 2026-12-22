@@ -441,3 +441,41 @@ func TestExecWS_LastUsedAtUpdatedOnStart(t *testing.T) {
 	sess.Close()
 	conn.Close()
 }
+
+// Recording that a terminal is in use must not undo a status change made since
+// the environment was loaded, such as a failed destroy scheduling its retry.
+func TestExecWS_DoesNotReviveStoppingEnvironment(t *testing.T) {
+	ctx := context.Background()
+	s := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	sess := newMockSession()
+	userID := auth.New([]string{testAPIKey}).Entries()[0].UserID
+	seedRunningEnv(t, s, "env-stopping", userID)
+
+	e := &engine.MockEngine{
+		ExecInteractiveFn: func(context.Context, string, domain.ExecRequest) (engine.InteractiveSession, error) {
+			env, err := s.Get(ctx, "env-stopping", userID)
+			if err != nil {
+				return nil, err
+			}
+			env.Status, env.ExpiresAt = domain.StatusStopping, time.Now()
+			return sess, s.Update(ctx, env)
+		},
+	}
+	cfg := config.Load()
+	cfg.APIKeys = []string{testAPIKey}
+	srv := httptest.NewServer(NewRouter(s, e, slog.New(slog.DiscardHandler), cfg, auth.New(cfg.APIKeys)))
+	t.Cleanup(srv.Close)
+
+	conn := wsDialEnv(t, srv, "env-stopping")
+	defer conn.Close()
+	sess.Close()
+	drainUntilExit(t, conn) // the session has recorded its use by now
+
+	env, err := s.Get(ctx, "env-stopping", userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Status != domain.StatusStopping || env.ExpiresAt.After(time.Now()) {
+		t.Fatalf("terminal revived the environment: status %q, expires %v", env.Status, env.ExpiresAt)
+	}
+}

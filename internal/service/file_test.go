@@ -87,3 +87,40 @@ type errReader struct{}
 func (errReader) Read([]byte) (int, error) {
 	return 0, errors.New("body should not be read")
 }
+
+// A destroy can fail and schedule a cleanup retry while a file operation is in
+// flight. Recording the use must not undo that.
+func TestFileService_DoesNotReviveStoppingEnvironment(t *testing.T) {
+	ctx := context.Background()
+	mem := store.NewMemoryStore(10*time.Minute, 60*time.Minute)
+	seedRunningEnv(t, mem, "env_test", "tenant", "user")
+	expiry := time.Now()
+	stop := func() {
+		env, err := mem.Get(ctx, "env_test", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Status, env.ExpiresAt = domain.StatusStopping, expiry
+		if err := mem.Update(ctx, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := NewFileService(mem, &engine.MockEngine{
+		ListFilesFn: func(context.Context, string, string) ([]domain.FileInfo, error) {
+			stop()
+			return nil, nil
+		},
+	}, testLogger(), 1024, 1024)
+	if _, err := svc.ListFiles(ctx, "env_test", "user", "/"); err != nil {
+		t.Fatal(err)
+	}
+
+	env, err := mem.Get(ctx, "env_test", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Status != domain.StatusStopping || !env.ExpiresAt.Equal(expiry) {
+		t.Fatalf("file operation revived the environment: status %q, expires %v", env.Status, env.ExpiresAt)
+	}
+}
