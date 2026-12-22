@@ -17,7 +17,6 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/google/uuid"
 
 	"haas/internal/config"
@@ -303,63 +302,19 @@ func (e *DockerEngine) ListFiles(ctx context.Context, containerID string, path s
 	if path == "" {
 		path = "/"
 	}
-
-	execCfg := container.ExecOptions{
-		Cmd:          []string{"find", path, "-maxdepth", "1", "-printf", `%f\t%s\t%T@\t%y\n`},
-		AttachStdout: true,
-		AttachStderr: true,
-		Tty:          false,
-	}
-
-	execResp, err := e.client.ContainerExecCreate(ctx, containerID, execCfg)
+	out, failed, err := e.listOutput(ctx, containerID, path, "find", path, "-maxdepth", "1", "-printf", `%f\t%s\t%T@\t%y\n`)
 	if err != nil {
-		return nil, fmt.Errorf("exec create for ls: %w", err)
+		return nil, err
 	}
-
-	attachResp, err := e.client.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("exec attach for ls: %w", err)
-	}
-	defer attachResp.Close()
-
-	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader); err != nil {
-		return nil, fmt.Errorf("reading ls output: %w", err)
-	}
-
 	// Check for find command errors - fall back to ls if find not available
-	if stderr.Len() > 0 && stdout.Len() == 0 {
-		return e.listFilesWithLS(ctx, containerID, path)
+	if failed && out == "" {
+		out, _, err = e.listOutput(ctx, containerID, path, "ls", "-la", path)
+		if err != nil {
+			return nil, err
+		}
+		return parseLSOutput(path, out), nil
 	}
-
-	return parseFileList(path, stdout.String()), nil
-}
-
-func (e *DockerEngine) listFilesWithLS(ctx context.Context, containerID string, path string) ([]domain.FileInfo, error) {
-	execCfg := container.ExecOptions{
-		Cmd:          []string{"ls", "-la", path},
-		AttachStdout: true,
-		AttachStderr: true,
-		Tty:          false,
-	}
-
-	execResp, err := e.client.ContainerExecCreate(ctx, containerID, execCfg)
-	if err != nil {
-		return nil, fmt.Errorf("exec create for ls fallback: %w", err)
-	}
-
-	attachResp, err := e.client.ContainerExecAttach(ctx, execResp.ID, container.ExecAttachOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("exec attach for ls fallback: %w", err)
-	}
-	defer attachResp.Close()
-
-	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdout, &stderr, attachResp.Reader); err != nil {
-		return nil, fmt.Errorf("reading ls fallback output: %w", err)
-	}
-
-	return parseLSOutput(path, stdout.String()), nil
+	return parseFileList(path, out), nil
 }
 
 func parseFileList(basePath, output string) []domain.FileInfo {

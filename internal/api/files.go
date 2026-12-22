@@ -83,6 +83,8 @@ func writeListFilesError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "environment is not running")
 	case errors.Is(err, service.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, "invalid path")
+	case errors.Is(err, engine.ErrListingTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "directory listing is too large")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to list files")
 	}
