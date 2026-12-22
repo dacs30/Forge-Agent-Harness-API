@@ -13,9 +13,9 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/job"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 )
@@ -45,53 +45,53 @@ func TestJobsAPI(t *testing.T) {
 	for _, body := range []string{`{}`, `{"command":[]}`, `{"command":"ls"}`, `{"command":["a"],"timeout_seconds":-1}`, `{"command":["a"],"shell":true}`} {
 		do("POST", "env/jobs", body, 400)
 	}
-	var job domain.Job
-	if err := json.Unmarshal([]byte(do("POST", "env/jobs", `{"command":["sleep","9"],"timeout_seconds":60}`, 201)), &job); err != nil || job.State != domain.JobRunning {
-		t.Fatalf("%+v %v", job, err)
+	var j job.Job
+	if err := json.Unmarshal([]byte(do("POST", "env/jobs", `{"command":["sleep","9"],"timeout_seconds":60}`, 201)), &j); err != nil || j.State != job.Running {
+		t.Fatalf("%+v %v", j, err)
 	}
 	do("POST", "env/jobs", `{"command":["a"]}`, 429)
-	do("GET", "env/jobs/"+job.ID, "", 200)
+	do("GET", "env/jobs/"+j.ID, "", 200)
 	do("GET", "env/jobs/job_unknown", "", 404)
-	do("GET", "other/jobs/"+job.ID, "", 404) // same user, wrong environment
-	do("POST", "other/jobs/"+job.ID+"/cancel", "", 404)
+	do("GET", "other/jobs/"+j.ID, "", 404) // same user, wrong environment
+	do("POST", "other/jobs/"+j.ID+"/cancel", "", 404)
 
-	e.ReadJobLogFn = func(_ context.Context, container, id, stream string, offset int64, limit int) (domain.JobLogChunk, error) {
-		if container != "container_env" || id != job.ID || stream != "stderr" || offset != 5 || limit != 100 {
+	e.ReadJobLogFn = func(_ context.Context, container, id, stream string, offset int64, limit int) (job.LogChunk, error) {
+		if container != "container_env" || id != j.ID || stream != "stderr" || offset != 5 || limit != 100 {
 			t.Errorf("wrong read: %s %s %s %d %d", container, id, stream, offset, limit)
 		}
-		return domain.JobLogChunk{Offset: 8, Data: []byte("hi"), End: 10}, nil
+		return job.LogChunk{Offset: 8, Data: []byte("hi"), End: 10}, nil
 	}
-	var logs domain.JobLogs
-	if err := json.Unmarshal([]byte(do("GET", "env/jobs/"+job.ID+"/logs?stream=stderr&offset=5&limit=100", "", 200)), &logs); err != nil || logs.NextOffset != 10 || logs.SkippedBytes != 3 || logs.EOF {
+	var logs job.Logs
+	if err := json.Unmarshal([]byte(do("GET", "env/jobs/"+j.ID+"/logs?stream=stderr&offset=5&limit=100", "", 200)), &logs); err != nil || logs.NextOffset != 10 || logs.SkippedBytes != 3 || logs.EOF {
 		t.Fatalf("%+v %v", logs, err)
 	}
 	for _, q := range []string{"stream=../../etc/passwd", "offset=-1", "offset=x", "offset=9999999999999999", "limit=0", "limit=2000000", "limit=x"} {
-		do("GET", "env/jobs/"+job.ID+"/logs?"+q, "", 400)
+		do("GET", "env/jobs/"+j.ID+"/logs?"+q, "", 400)
 	}
 
-	do("POST", "env/jobs/"+job.ID+"/cancel", "", 202)
-	e.InspectJobFn = func(context.Context, string, string, string) (engine.JobObservation, error) {
-		return engine.JobObservation{}, errors.New("docker down")
+	do("POST", "env/jobs/"+j.ID+"/cancel", "", 202)
+	e.InspectJobFn = func(context.Context, string, string, string) (job.Observation, error) {
+		return job.Observation{}, errors.New("docker down")
 	}
-	do("GET", "env/jobs/"+job.ID, "", 503)
+	do("GET", "env/jobs/"+j.ID, "", 503)
 	do("GET", "env/jobs", "", 503)
 	code := 143
-	e.InspectJobFn = func(context.Context, string, string, string) (engine.JobObservation, error) {
-		return engine.JobObservation{JobResult: domain.JobResult{State: domain.JobCancelled, ExitCode: &code}}, nil
+	e.InspectJobFn = func(context.Context, string, string, string) (job.Observation, error) {
+		return job.Observation{Result: job.Result{State: job.Cancelled, ExitCode: &code}}, nil
 	}
-	if got := do("POST", "env/jobs/"+job.ID+"/cancel", "", 200); !strings.Contains(got, `"state":"cancelled"`) || strings.Contains(got, "exec-") {
+	if got := do("POST", "env/jobs/"+j.ID+"/cancel", "", 200); !strings.Contains(got, `"state":"cancelled"`) || strings.Contains(got, "exec-") {
 		t.Fatal(got)
 	}
-	e.CreateJobFn = func(context.Context, string, domain.JobSpec) (string, error) {
+	e.CreateJobFn = func(context.Context, string, job.Spec) (string, error) {
 		return "", environment.ErrHelperUnavailable
 	}
 	do("POST", "env/jobs", `{"command":["a"]}`, 501)
-	e.CreateJobFn = func(context.Context, string, domain.JobSpec) (string, error) { return "", errors.New("secret") }
+	e.CreateJobFn = func(context.Context, string, job.Spec) (string, error) { return "", errors.New("secret") }
 	if got := do("POST", "env/jobs", `{"command":["a"]}`, 500); strings.Contains(got, "secret") {
 		t.Fatalf("internal error exposed: %s", got)
 	}
 	do("DELETE", "env", "", 204)
-	do("GET", "env/jobs/"+job.ID, "", 404)
+	do("GET", "env/jobs/"+j.ID, "", 404)
 	do("GET", "env/jobs", "", 404)
 }
 
@@ -102,7 +102,7 @@ func TestJobs_OtherTenantsGet404(t *testing.T) {
 	mgr := auth.New(cfg.APIKeys)
 	owner, _ := mgr.UserID(tenantBKey)
 	seedEnv(t, s, "env", owner)
-	if err := s.CreateJob(t.Context(), &domain.Job{ID: "job", EnvironmentID: "env", ExecID: "x", CreatedAt: time.Now(), JobResult: domain.JobResult{State: domain.JobRunning}}); err != nil {
+	if err := s.CreateJob(t.Context(), &job.Job{ID: "job", EnvironmentID: "env", ExecID: "x", CreatedAt: time.Now(), Result: job.Result{State: job.Running}}); err != nil {
 		t.Fatal(err)
 	}
 	router := app.NewHandler(s, &engine.MockEngine{}, slog.Default(), cfg, mgr)
@@ -118,7 +118,7 @@ func TestJobs_OtherTenantsGet404(t *testing.T) {
 			}
 		}
 	}
-	if job, err := s.GetJob(t.Context(), "env", "job"); err != nil || job.CancelRequestedAt != nil {
-		t.Fatalf("job was touched: %+v %v", job, err)
+	if j, err := s.GetJob(t.Context(), "env", "job"); err != nil || j.CancelRequestedAt != nil {
+		t.Fatalf("job was touched: %+v %v", j, err)
 	}
 }

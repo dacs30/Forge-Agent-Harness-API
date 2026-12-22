@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"haas/internal/adapters/docker/jobproto"
-	"haas/internal/domain"
 )
 
 // read serves the server's status and log reads. It runs in the container so
@@ -97,24 +96,24 @@ func readLog(
 	readStatus func() (*jobproto.Status, error),
 	readSegment func(segment, at int64, n int) ([]byte, bool, error),
 	stream string, offset int64, limit int,
-) (domain.JobLogChunk, error) {
+) (jobproto.LogChunk, error) {
 	for attempt := 0; ; attempt++ {
 		status, err := readStatus()
 		if err != nil {
-			return domain.JobLogChunk{}, err
+			return jobproto.LogChunk{}, err
 		}
 		pos := status.Stdout
 		if stream == "stderr" {
 			pos = status.Stderr
 		}
 		size, next := status.SegmentSize, max(offset, pos.First*status.SegmentSize)
-		chunk := domain.JobLogChunk{Offset: next, End: pos.End, Dropped: pos.Dropped}
+		chunk := jobproto.LogChunk{Offset: next, End: pos.End, Dropped: pos.Dropped}
 		rotated := false
 		for len(chunk.Data) < limit {
 			segment := next / size
 			b, found, err := readSegment(segment, next%size, int(min(int64(limit-len(chunk.Data)), size-next%size)))
 			if err != nil {
-				return domain.JobLogChunk{}, err
+				return jobproto.LogChunk{}, err
 			}
 			chunk.Data = append(chunk.Data, b...)
 			next += int64(len(b))

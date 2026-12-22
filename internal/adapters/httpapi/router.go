@@ -7,29 +7,25 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/file"
+	"haas/internal/job"
 	"haas/internal/platform/auth"
 	"haas/internal/service"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
-	"haas/internal/store"
 )
 
 // Services are the use cases that the API exposes.
 type Services struct {
 	Lifecycle    *service.EnvironmentService // creates and destroys environments
 	Environments *environment.Service
-	Exec         *service.ExecService
-	Jobs         *service.JobService
+	Execution    *execution.Service
+	Jobs         *job.Service
 	Files        *file.Service
 	Snapshots    *snapshot.Service
 	Skills       *skill.Service
-
-	// Interactive terminals still work on these directly.
-	Store  store.Store
-	Engine engine.Engine
 }
 
 func NewRouter(svc Services, logger *slog.Logger, authMgr *auth.Manager) http.Handler {
@@ -47,8 +43,8 @@ func NewRouter(svc Services, logger *slog.Logger, authMgr *auth.Manager) http.Ha
 	})
 
 	envHandler := NewEnvironmentHandler(svc.Lifecycle, svc.Environments)
-	execHandler := NewExecHandler(svc.Exec)
-	execWSHandler := NewExecWSHandler(svc.Store, svc.Engine, logger)
+	execHandler := NewExecHandler(svc.Environments, svc.Execution)
+	terminalHandler := NewTerminalHandler(svc.Environments, svc.Execution, logger)
 	jobsHandler := NewJobsHandler(svc.Jobs)
 	filesHandler := NewFilesHandler(svc.Files)
 	snapshotHandler := NewSnapshotHandler(svc.Snapshots)
@@ -63,7 +59,7 @@ func NewRouter(svc Services, logger *slog.Logger, authMgr *auth.Manager) http.Ha
 			r.Get("/", envHandler.Get)
 			r.Delete("/", envHandler.Destroy)
 			r.Post("/exec", execHandler.Exec)
-			r.Get("/exec/ws", execWSHandler.ExecWS)
+			r.Get("/exec/ws", terminalHandler.Open)
 
 			r.Route("/jobs", func(r chi.Router) {
 				r.Post("/", jobsHandler.Start)

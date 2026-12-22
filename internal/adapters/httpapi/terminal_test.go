@@ -15,11 +15,12 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"haas/internal/adapters/httpapi"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
 	"haas/internal/store"
@@ -31,7 +32,7 @@ import (
 
 type resizeCall struct{ cols, rows uint }
 
-// mockSession is a controllable InteractiveSession for WebSocket tests.
+// mockSession is a controllable terminal for WebSocket tests.
 // Writes and resizes are signalled via buffered channels so tests can
 // synchronise without sleeps.
 type mockSession struct {
@@ -90,7 +91,7 @@ func wsTestServer(t *testing.T, sess *mockSession, exitCode int) (*httptest.Serv
 	e := &engine.MockEngine{}
 
 	if sess != nil {
-		e.ExecInteractiveFn = func(_ context.Context, _ string, _ domain.ExecRequest) (engine.InteractiveSession, error) {
+		e.ExecInteractiveFn = func(_ context.Context, _ string, _ execution.Request) (execution.Terminal, error) {
 			return sess, nil
 		}
 	}
@@ -146,13 +147,13 @@ func wsDialEnvExpectFail(t *testing.T, srv *httptest.Server, envID string, authH
 
 // nextMsg reads and decodes the next WebSocket output message. Fails the test
 // if the read or decode fails.
-func nextMsg(t *testing.T, conn *websocket.Conn) domain.WSOutputMessage {
+func nextMsg(t *testing.T, conn *websocket.Conn) httpapi.WSOutputMessage {
 	t.Helper()
 	_, raw, err := conn.ReadMessage()
 	if err != nil {
 		t.Fatalf("read ws message: %v", err)
 	}
-	var msg domain.WSOutputMessage
+	var msg httpapi.WSOutputMessage
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		t.Fatalf("unmarshal ws message: %v", err)
 	}
@@ -306,7 +307,7 @@ func TestExecWS_InputForwarding(t *testing.T) {
 	conn := wsDialEnv(t, srv, "env_in")
 
 	// Send an input message from the client.
-	msg := domain.WSInputMessage{Type: "input", Data: "ls -la\n"}
+	msg := httpapi.WSInputMessage{Type: "input", Data: "ls -la\n"}
 	if err := conn.WriteJSON(msg); err != nil {
 		t.Fatalf("write input message: %v", err)
 	}
@@ -336,7 +337,7 @@ func TestExecWS_ResizeForwarding(t *testing.T) {
 
 	conn := wsDialEnv(t, srv, "env_resize")
 
-	msg := domain.WSInputMessage{Type: "resize", Cols: 120, Rows: 40}
+	msg := httpapi.WSInputMessage{Type: "resize", Cols: 120, Rows: 40}
 	if err := conn.WriteJSON(msg); err != nil {
 		t.Fatalf("write resize message: %v", err)
 	}
@@ -455,7 +456,7 @@ func TestExecWS_DoesNotReviveStoppingEnvironment(t *testing.T) {
 	seedRunningEnv(t, s, "env-stopping", userID)
 
 	e := &engine.MockEngine{
-		ExecInteractiveFn: func(context.Context, string, domain.ExecRequest) (engine.InteractiveSession, error) {
+		ExecInteractiveFn: func(context.Context, string, execution.Request) (execution.Terminal, error) {
 			env, err := s.Get(ctx, "env-stopping", userID)
 			if err != nil {
 				return nil, err

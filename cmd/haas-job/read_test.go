@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"haas/internal/adapters/docker/jobproto"
-	"haas/internal/domain"
 )
 
 func TestReadRegularIsBounded(t *testing.T) {
@@ -61,7 +60,7 @@ func TestReadJobLog(t *testing.T) {
 			return b, true, nil
 		}
 	}
-	check := func(t *testing.T, c domain.JobLogChunk, offset int64, n int) {
+	check := func(t *testing.T, c jobproto.LogChunk, offset int64, n int) {
 		t.Helper()
 		if c.Offset != offset || len(c.Data) != n || c.Dropped != 4 {
 			t.Fatalf("want %d bytes at %d, got %d at %d", n, offset, len(c.Data), c.Offset)
@@ -73,7 +72,7 @@ func TestReadJobLog(t *testing.T) {
 		}
 	}
 	status, files := setup(5, 7*size+100)
-	get := func(offset int64, limit int) domain.JobLogChunk {
+	get := func(offset int64, limit int) jobproto.LogChunk {
 		t.Helper()
 		c, err := readLog(func() (*jobproto.Status, error) { return status, nil }, read(files, func() {}), "stderr", offset, limit)
 		if err != nil {

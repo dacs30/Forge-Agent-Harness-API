@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"haas/internal/domain"
 	"haas/internal/environment"
+	"haas/internal/job"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
 )
@@ -16,7 +16,7 @@ type Store struct {
 	envs        map[string]*environment.Environment
 	snapshots   map[string]*snapshot.Snapshot
 	skills      map[string]*skillRecord
-	jobs        map[string]map[string]*domain.Job // by environment, then job
+	jobs        map[string]map[string]*job.Job // by environment, then job
 	idleTimeout time.Duration
 	maxLifetime time.Duration
 }
@@ -32,7 +32,7 @@ func New(idleTimeout, maxLifetime time.Duration) *Store {
 		envs:        make(map[string]*environment.Environment),
 		snapshots:   make(map[string]*snapshot.Snapshot),
 		skills:      make(map[string]*skillRecord),
-		jobs:        make(map[string]map[string]*domain.Job),
+		jobs:        make(map[string]map[string]*job.Job),
 		idleTimeout: idleTimeout,
 		maxLifetime: maxLifetime,
 	}

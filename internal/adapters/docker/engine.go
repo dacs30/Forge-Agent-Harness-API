@@ -18,9 +18,9 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/google/uuid"
 
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/file"
 	"haas/internal/platform/config"
 )
@@ -175,12 +175,7 @@ func (e *Engine) StopContainer(ctx context.Context, containerID string) error {
 }
 
 // ExecResult holds the exec ID and the attached stream reader.
-type ExecResult struct {
-	ExecID string
-	Reader io.ReadCloser
-}
-
-func (e *Engine) Exec(ctx context.Context, containerID string, req domain.ExecRequest) (io.ReadCloser, error) {
+func (e *Engine) Exec(ctx context.Context, containerID string, req execution.Request) (execution.Process, error) {
 	execCfg := container.ExecOptions{
 		Cmd:          req.Command,
 		AttachStdout: true,
@@ -201,33 +196,24 @@ func (e *Engine) Exec(ctx context.Context, containerID string, req domain.ExecRe
 		return nil, fmt.Errorf("exec attach: %w", err)
 	}
 
-	// Return a wrapper that exposes the exec ID for exit code retrieval
-	return &execReadCloser{
-		reader: attachResp.Reader,
-		conn:   attachResp.Conn,
-		execID: execResp.ID,
-	}, nil
+	return &process{output: attachResp.Reader, conn: attachResp.Conn, execID: execResp.ID}, nil
 }
 
-type execReadCloser struct {
-	reader io.Reader
+// process is a command attached without a terminal.
+type process struct {
+	output io.Reader // in Docker's multiplexed format
 	conn   io.Closer
 	execID string
 }
 
-func (e *execReadCloser) Read(p []byte) (int, error) {
-	return e.reader.Read(p)
+func (p *process) Output(handler func(stream string, data []byte) error) error {
+	return demux(p.output, handler)
 }
 
-func (e *execReadCloser) Close() error {
-	return e.conn.Close()
-}
+func (p *process) Close() error   { return p.conn.Close() }
+func (p *process) ExecID() string { return p.execID }
 
-func (e *execReadCloser) ExecID() string {
-	return e.execID
-}
-
-func (e *Engine) ExecInteractive(ctx context.Context, containerID string, req domain.ExecRequest) (engine.InteractiveSession, error) {
+func (e *Engine) ExecInteractive(ctx context.Context, containerID string, req execution.Request) (execution.Terminal, error) {
 	execCfg := container.ExecOptions{
 		Cmd:          req.Command,
 		AttachStdin:  true,
@@ -249,7 +235,7 @@ func (e *Engine) ExecInteractive(ctx context.Context, containerID string, req do
 		return nil, fmt.Errorf("exec attach: %w", err)
 	}
 
-	return &interactiveSession{
+	return &terminal{
 		conn:   attachResp.Conn,
 		reader: attachResp.Reader,
 		execID: execResp.ID,
@@ -257,33 +243,33 @@ func (e *Engine) ExecInteractive(ctx context.Context, containerID string, req do
 	}, nil
 }
 
-type interactiveSession struct {
+type terminal struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	execID string
 	client *client.Client
 }
 
-func (s *interactiveSession) Write(p []byte) (int, error) {
+func (s *terminal) Write(p []byte) (int, error) {
 	return s.conn.Write(p)
 }
 
-func (s *interactiveSession) Reader() io.Reader {
+func (s *terminal) Reader() io.Reader {
 	return s.reader
 }
 
-func (s *interactiveSession) Resize(ctx context.Context, cols, rows uint) error {
+func (s *terminal) Resize(ctx context.Context, cols, rows uint) error {
 	return s.client.ContainerExecResize(ctx, s.execID, container.ResizeOptions{
 		Width:  cols,
 		Height: rows,
 	})
 }
 
-func (s *interactiveSession) Close() error {
+func (s *terminal) Close() error {
 	return s.conn.Close()
 }
 
-func (s *interactiveSession) ExecID() string {
+func (s *terminal) ExecID() string {
 	return s.execID
 }
 
@@ -428,14 +414,14 @@ func (e *Engine) WriteFile(ctx context.Context, containerID string, path string,
 // requires it to exist), then Docker extracts the tar tree natively.
 func (e *Engine) ExtractArchive(ctx context.Context, containerID, destDir string, tarStream io.Reader) error {
 	// CopyToContainer requires the destination directory to already exist.
-	mkdir, err := e.Exec(ctx, containerID, domain.ExecRequest{
+	mkdir, err := e.Exec(ctx, containerID, execution.Request{
 		Command: []string{"mkdir", "-p", destDir},
 	})
 	if err != nil {
 		return fmt.Errorf("create dest dir: %w", err)
 	}
 	// Drain to wait for completion, then close.
-	io.Copy(io.Discard, mkdir) //nolint:errcheck // best-effort drain
+	_ = mkdir.Output(func(string, []byte) error { return nil }) // best effort
 	mkdir.Close()
 
 	if err := e.client.CopyToContainer(ctx, containerID, destDir, tarStream, container.CopyToContainerOptions{}); err != nil {

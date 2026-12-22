@@ -1,6 +1,7 @@
 // Package jobproto is the contract between the server and the job supervisor
 // inside a container. The files are writable by the workload, so the server
-// must validate everything it reads. Supervisors started by an older server
+// must validate everything it reads. The supervisor links this package, so it
+// must not import other parts of the server. Supervisors started by an older server
 // can still be running after an upgrade: only extend this format compatibly.
 package jobproto
 
@@ -10,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-
-	"haas/internal/domain"
 )
 
 const (
@@ -38,7 +37,28 @@ const (
 	LogHeaderSize = 256
 )
 
-// Reasons for JobFailed. The server maps them to text and ignores others.
+// State is the progress of a job as its supervisor records it.
+type State string
+
+const (
+	Starting  State = "starting"
+	Running   State = "running"
+	Exited    State = "exited"
+	Cancelled State = "cancelled"
+	TimedOut  State = "timed_out"
+	Failed    State = "failed" // the command never ran
+)
+
+// Final reports whether the state cannot change any more.
+func (s State) Final() bool {
+	switch s {
+	case Exited, Cancelled, TimedOut, Failed:
+		return true
+	}
+	return false
+}
+
+// Reasons for Failed. The server maps them to text and ignores others.
 const (
 	ReasonNotFound      = "not_found"
 	ReasonNotExecutable = "not_executable"
@@ -62,15 +82,15 @@ type Log struct {
 }
 
 type Status struct {
-	State       domain.JobState `json:"state"`
-	ExitCode    *int            `json:"exit_code,omitempty"`
-	Signal      int             `json:"signal,omitempty"`
-	Reason      string          `json:"reason,omitempty"`
-	StartedMS   int64           `json:"started_ms,omitempty"`
-	FinishedMS  int64           `json:"finished_ms,omitempty"`
-	SegmentSize int64           `json:"segment_size"`
-	Stdout      Log             `json:"stdout"`
-	Stderr      Log             `json:"stderr"`
+	State       State  `json:"state"`
+	ExitCode    *int   `json:"exit_code,omitempty"`
+	Signal      int    `json:"signal,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	StartedMS   int64  `json:"started_ms,omitempty"`
+	FinishedMS  int64  `json:"finished_ms,omitempty"`
+	SegmentSize int64  `json:"segment_size"`
+	Stdout      Log    `json:"stdout"`
+	Stderr      Log    `json:"stderr"`
 }
 
 // ProcessExitCode is the supervisor's own exit code for a final status. Docker
@@ -103,13 +123,13 @@ func Decode(b []byte) (*Status, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, fmt.Errorf("decode status: %w", err)
 	}
-	if s.State != domain.JobStarting && s.State != domain.JobRunning && (!s.State.Terminal() || s.State == domain.JobLost) {
+	if s.State != Starting && s.State != Running && !s.State.Final() {
 		return nil, errors.New("invalid state")
 	}
 	if s.ExitCode != nil && (*s.ExitCode < 0 || *s.ExitCode > 255) || s.Signal < 0 || s.Signal > 127 {
 		return nil, errors.New("invalid exit status")
 	}
-	if s.State == domain.JobExited && s.ExitCode == nil {
+	if s.State == Exited && s.ExitCode == nil {
 		return nil, errors.New("missing exit code")
 	}
 	if s.SegmentSize < MinSegmentSize || s.SegmentSize > MaxSegmentSize {
@@ -129,7 +149,15 @@ type logHeader struct {
 	Dropped int64 `json:"dropped"`
 }
 
-func EncodeLog(c domain.JobLogChunk) ([]byte, error) {
+// LogChunk is a contiguous range of one output stream.
+type LogChunk struct {
+	Offset  int64 // absolute position of Data, after skipping discarded output
+	Data    []byte
+	End     int64 // stream length as last recorded by the supervisor
+	Dropped int64 // bytes that could not be stored
+}
+
+func EncodeLog(c LogChunk) ([]byte, error) {
 	b, err := json.Marshal(logHeader{c.Offset, c.End, c.Dropped})
 	if err != nil {
 		return nil, err
@@ -139,16 +167,16 @@ func EncodeLog(c domain.JobLogChunk) ([]byte, error) {
 }
 
 // DecodeLog parses untrusted output for a read that started at offset.
-func DecodeLog(b []byte, offset int64) (domain.JobLogChunk, error) {
+func DecodeLog(b []byte, offset int64) (LogChunk, error) {
 	var h logHeader
 	if len(b) < LogHeaderSize {
-		return domain.JobLogChunk{}, errors.New("short log response")
+		return LogChunk{}, errors.New("short log response")
 	}
 	if err := json.Unmarshal(b[:LogHeaderSize], &h); err != nil {
-		return domain.JobLogChunk{}, fmt.Errorf("decode log header: %w", err)
+		return LogChunk{}, fmt.Errorf("decode log header: %w", err)
 	}
 	if h.Offset < offset || h.Offset > 1<<62 || h.End < 0 || h.Dropped < 0 {
-		return domain.JobLogChunk{}, errors.New("invalid log header")
+		return LogChunk{}, errors.New("invalid log header")
 	}
-	return domain.JobLogChunk{Offset: h.Offset, End: h.End, Dropped: h.Dropped, Data: b[LogHeaderSize:]}, nil
+	return LogChunk{Offset: h.Offset, End: h.End, Dropped: h.Dropped, Data: b[LogHeaderSize:]}, nil
 }

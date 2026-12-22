@@ -5,8 +5,8 @@ import (
 	"context"
 	"io"
 
-	"haas/internal/domain"
 	"haas/internal/environment"
+	"haas/internal/execution"
 	"haas/internal/file"
 )
 
@@ -15,8 +15,8 @@ type MockEngine struct {
 	CreateContainerFn     func(ctx context.Context, env *environment.Environment) (string, error)
 	StartContainerFn      func(ctx context.Context, containerID string) error
 	StopContainerFn       func(ctx context.Context, containerID string) error
-	ExecFn                func(ctx context.Context, containerID string, req domain.ExecRequest) (io.ReadCloser, error)
-	ExecInteractiveFn     func(ctx context.Context, containerID string, req domain.ExecRequest) (InteractiveSession, error)
+	ExecFn                func(ctx context.Context, containerID string, req execution.Request) (execution.Process, error)
+	ExecInteractiveFn     func(ctx context.Context, containerID string, req execution.Request) (execution.Terminal, error)
 	ExecExitCodeFn        func(ctx context.Context, execID string) (int, error)
 	ListFilesFn           func(ctx context.Context, containerID string, path string) ([]file.Info, error)
 	ReadFileFn            func(ctx context.Context, containerID string, path string) (io.ReadCloser, error)
@@ -52,28 +52,64 @@ func (m *MockEngine) StopContainer(ctx context.Context, containerID string) erro
 	return nil
 }
 
-func (m *MockEngine) Exec(ctx context.Context, containerID string, req domain.ExecRequest) (io.ReadCloser, error) {
+func (m *MockEngine) Exec(ctx context.Context, containerID string, req execution.Request) (execution.Process, error) {
 	if m.ExecFn != nil {
 		return m.ExecFn(ctx, containerID, req)
 	}
-	return io.NopCloser(io.LimitReader(nil, 0)), nil
+	return &MockProcess{}, nil
 }
 
-func (m *MockEngine) ExecInteractive(ctx context.Context, containerID string, req domain.ExecRequest) (InteractiveSession, error) {
+func (m *MockEngine) ExecInteractive(ctx context.Context, containerID string, req execution.Request) (execution.Terminal, error) {
 	if m.ExecInteractiveFn != nil {
 		return m.ExecInteractiveFn(ctx, containerID, req)
 	}
-	return &mockInteractiveSession{}, nil
+	return mockTerminal{}, nil
 }
 
-// mockInteractiveSession is a no-op InteractiveSession used in tests.
-type mockInteractiveSession struct{}
+// MockProcess is a command that writes Stdout and then ends.
+type MockProcess struct {
+	Stdout io.ReadCloser // none if nil; closed by Close
+	ID     string
+}
 
-func (s *mockInteractiveSession) Write(p []byte) (int, error)               { return len(p), nil }
-func (s *mockInteractiveSession) Reader() io.Reader                         { return &bytes.Buffer{} }
-func (s *mockInteractiveSession) Resize(_ context.Context, _, _ uint) error { return nil }
-func (s *mockInteractiveSession) Close() error                              { return nil }
-func (s *mockInteractiveSession) ExecID() string                            { return "mock-exec-id" }
+func (p *MockProcess) Output(handler func(stream string, data []byte) error) error {
+	if p.Stdout == nil {
+		return nil
+	}
+	buf := make([]byte, 1024)
+	for {
+		n, err := p.Stdout.Read(buf)
+		if n > 0 {
+			if err := handler("stdout", buf[:n]); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (p *MockProcess) Close() error {
+	if p.Stdout == nil {
+		return nil
+	}
+	return p.Stdout.Close()
+}
+
+func (p *MockProcess) ExecID() string { return p.ID }
+
+// mockTerminal ends at once.
+type mockTerminal struct{}
+
+func (mockTerminal) Write(p []byte) (int, error)               { return len(p), nil }
+func (mockTerminal) Reader() io.Reader                         { return &bytes.Buffer{} }
+func (mockTerminal) Resize(_ context.Context, _, _ uint) error { return nil }
+func (mockTerminal) Close() error                              { return nil }
+func (mockTerminal) ExecID() string                            { return "mock-exec-id" }
 
 func (m *MockEngine) ExecExitCode(ctx context.Context, execID string) (int, error) {
 	if m.ExecExitCodeFn != nil {

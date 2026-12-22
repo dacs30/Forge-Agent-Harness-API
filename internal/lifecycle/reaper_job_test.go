@@ -9,11 +9,9 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/domain"
 	"haas/internal/engine"
 	"haas/internal/environment"
-	"haas/internal/platform/config"
-	"haas/internal/service"
+	"haas/internal/job"
 )
 
 func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
@@ -28,11 +26,11 @@ func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Only the stored record exists, as after a server restart.
-			if err := s.CreateJob(ctx, &domain.Job{ID: "job", EnvironmentID: "env", ExecID: "exec", CreatedAt: now, JobResult: domain.JobResult{State: domain.JobStarting}}); err != nil {
+			if err := s.CreateJob(ctx, &job.Job{ID: "job", EnvironmentID: "env", ExecID: "exec", CreatedAt: now, Result: job.Result{State: job.Starting}}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		r := NewReaper(s, e, slog.Default(), 10*time.Minute, 3*time.Hour).WithJobs(service.NewJobService(s, e, nil, &config.Config{}))
+		r := NewReaper(s, e, slog.Default(), 10*time.Minute, 3*time.Hour).WithJobs(job.NewService(environment.NewService(s, nil), s, e, nil, job.Limits{}))
 		sweep := func(d time.Duration) {
 			for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(30 * time.Second) {
 				r.reap()
@@ -43,16 +41,16 @@ func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
 		if stops != 0 {
 			t.Fatal("reaped while a job was running")
 		}
-		e.InspectJobFn = func(context.Context, string, string, string) (engine.JobObservation, error) {
-			return engine.JobObservation{}, errors.New("docker down")
+		e.InspectJobFn = func(context.Context, string, string, string) (job.Observation, error) {
+			return job.Observation{}, errors.New("docker down")
 		}
 		sweep(20 * time.Minute)
 		if stops != 0 {
 			t.Fatal("reaped while the job state was unknown")
 		}
 		code := 0
-		e.InspectJobFn = func(context.Context, string, string, string) (engine.JobObservation, error) {
-			return engine.JobObservation{JobResult: domain.JobResult{State: domain.JobExited, ExitCode: &code}}, nil
+		e.InspectJobFn = func(context.Context, string, string, string) (job.Observation, error) {
+			return job.Observation{Result: job.Result{State: job.Exited, ExitCode: &code}}, nil
 		}
 		r.reap()
 		sweep(9 * time.Minute)

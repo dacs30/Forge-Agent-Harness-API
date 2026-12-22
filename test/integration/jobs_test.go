@@ -21,10 +21,11 @@ import (
 	"haas/internal/adapters/docker"
 	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/app"
+	"haas/internal/environment"
+	backgroundjob "haas/internal/job"
 	"haas/internal/lifecycle"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
-	"haas/internal/service"
 	"haas/pkg/apitypes"
 	"haas/pkg/sdk"
 	"haas/test/testutil"
@@ -377,7 +378,7 @@ func TestJobs_ReaperAfterRestart(t *testing.T) {
 	if err != nil || len(expired) != 1 {
 		t.Fatalf("environment should be an idle candidate: %d %v", len(expired), err)
 	}
-	active, err := service.NewJobService(s.store, s.eng, slog.Default(), s.cfg).Active(t.Context(), expired[0])
+	active, err := backgroundjob.NewService(environment.NewService(s.store, slog.Default()), s.store, s.eng, slog.Default(), s.cfg.Jobs).Active(t.Context(), expired[0])
 	if err != nil || !active {
 		t.Fatalf("running job not seen after restart: %v %v", active, err)
 	}
