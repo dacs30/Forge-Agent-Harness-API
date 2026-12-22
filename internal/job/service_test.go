@@ -10,15 +10,15 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/job"
+	"haas/internal/testkit"
 )
 
 type jobFixture struct {
 	*job.Service
 	store   *memory.Store
-	engine  *engine.MockEngine
+	engine  *testkit.Runtime
 	mu      sync.Mutex
 	results map[string]job.Result // what the engine observes; default running
 	cancels []string
@@ -31,7 +31,7 @@ func newService(f *jobFixture, limits job.Limits) *job.Service {
 
 func newJobFixture(t *testing.T, limits job.Limits) *jobFixture {
 	t.Helper()
-	f := &jobFixture{store: memory.New(10*time.Minute, time.Hour), engine: &engine.MockEngine{}, results: map[string]job.Result{}}
+	f := &jobFixture{store: memory.New(10*time.Minute, time.Hour), engine: &testkit.Runtime{}, results: map[string]job.Result{}}
 	f.engine.CreateJobFn = func(_ context.Context, _ string, spec job.Spec) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -148,11 +148,11 @@ func TestJob_ObservationFailureIsNotAState(t *testing.T) {
 
 func TestJob_FailedStartLeavesNoRecord(t *testing.T) {
 	rejected := errors.Join(job.ErrNotStarted, errors.New("secret command"))
-	for name, breakEngine := range map[string]func(*engine.MockEngine){
-		"create": func(e *engine.MockEngine) {
+	for name, breakEngine := range map[string]func(*testkit.Runtime){
+		"create": func(e *testkit.Runtime) {
 			e.CreateJobFn = func(context.Context, string, job.Spec) (string, error) { return "", errors.New("no space") }
 		},
-		"start": func(e *engine.MockEngine) { e.StartJobFn = func(context.Context, string) error { return rejected } },
+		"start": func(e *testkit.Runtime) { e.StartJobFn = func(context.Context, string) error { return rejected } },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newJobFixture(t, job.Limits{})

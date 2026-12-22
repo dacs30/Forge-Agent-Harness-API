@@ -11,18 +11,17 @@ import (
 
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
-	"haas/internal/engine"
 	"haas/internal/environment"
 )
 
 type inventory struct {
-	containers map[string]engine.ContainerInfo
+	containers map[string]Container
 	failure    error
 	removed    []string
 }
 
-func (i *inventory) Containers(context.Context) ([]engine.ContainerInfo, error) {
-	var result []engine.ContainerInfo
+func (i *inventory) Containers(context.Context) ([]Container, error) {
+	var result []Container
 	for _, c := range i.containers {
 		result = append(result, c)
 	}
@@ -66,7 +65,7 @@ func TestReconcileRestart(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	i := &inventory{containers: map[string]engine.ContainerInfo{
+	i := &inventory{containers: map[string]Container{
 		"live":   {ID: "live", EnvID: "healthy", Owned: true, State: "running"},
 		"half":   {ID: "half", EnvID: "partial", Owned: true, State: "running"},
 		"exited": {ID: "exited", EnvID: "dead", Owned: true, State: "exited"},
@@ -97,7 +96,7 @@ func TestReconcileTransientState(t *testing.T) {
 	if err := s.Create(ctx, &environment.Environment{ID: "env", ContainerID: "id", Status: environment.StatusRunning}); err != nil {
 		t.Fatal(err)
 	}
-	i := &inventory{containers: map[string]engine.ContainerInfo{"id": {ID: "id", EnvID: "env", Owned: true, State: "restarting"}}}
+	i := &inventory{containers: map[string]Container{"id": {ID: "id", EnvID: "env", Owned: true, State: "restarting"}}}
 	if Reconcile(ctx, s, i, true) == nil || len(i.removed) != 0 {
 		t.Fatal("transient state must not be treated as dead")
 	}
@@ -112,11 +111,11 @@ func TestReconcileFailsClosed(t *testing.T) {
 	if err := s.Create(ctx, &environment.Environment{ID: "env", ContainerID: "id", Status: environment.StatusStopping}); err != nil {
 		t.Fatal(err)
 	}
-	i := &inventory{containers: map[string]engine.ContainerInfo{"id": {ID: "id", EnvID: "env"}, "orphan": {ID: "orphan", EnvID: "lost", Owned: true}}}
+	i := &inventory{containers: map[string]Container{"id": {ID: "id", EnvID: "env"}, "orphan": {ID: "orphan", EnvID: "lost", Owned: true}}}
 	if Reconcile(ctx, s, i, true) == nil || len(i.removed) != 0 {
 		t.Fatal("ownership conflict must stop startup before cleanup")
 	}
-	i.containers["id"] = engine.ContainerInfo{ID: "id", EnvID: "env", Owned: true, State: "running"}
+	i.containers["id"] = Container{ID: "id", EnvID: "env", Owned: true, State: "running"}
 	i.failure = errors.New("unavailable")
 	if !errors.Is(Reconcile(ctx, s, i, false), i.failure) {
 		t.Fatal("lost removal failure")

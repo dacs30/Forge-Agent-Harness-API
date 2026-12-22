@@ -15,9 +15,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/execution"
 	"haas/internal/platform/telemetry"
+	"haas/internal/testkit"
 )
 
 func TestOperationalTelemetry(t *testing.T) {
@@ -45,11 +45,11 @@ func TestOperationalTelemetry(t *testing.T) {
 	call("POST", "", `{"image":"alpine:latest"}`, 201)
 	envs, _ := s.List(t.Context(), "")
 	id := envs[0].ID
-	mock := e.(*engine.MockEngine)
+	mock := e.(*testkit.Runtime)
 	var engineSpan trace.SpanContext
 	mock.ExecFn = func(ctx context.Context, _ string, _ execution.Request) (execution.Process, error) {
 		engineSpan = trace.SpanContextFromContext(ctx)
-		return &engine.MockProcess{ID: "PRIVATE"}, nil
+		return &testkit.Process{ID: "PRIVATE"}, nil
 	}
 	mock.ExecExitCodeFn = func(context.Context, string) (int, error) { return 42, nil }
 	call("POST", id+"/exec", `{"command":["PRIVATE"]}`, 200)

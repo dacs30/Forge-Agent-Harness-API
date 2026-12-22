@@ -1,4 +1,4 @@
-package engine
+package testkit
 
 import (
 	"bytes"
@@ -8,10 +8,12 @@ import (
 	"haas/internal/environment"
 	"haas/internal/execution"
 	"haas/internal/file"
+	"haas/internal/job"
 )
 
-// MockEngine implements Engine for testing.
-type MockEngine struct {
+// Runtime is a container runtime in which everything succeeds, unless a test
+// replaces the function for it.
+type Runtime struct {
 	CreateContainerFn     func(ctx context.Context, env *environment.Environment) (string, error)
 	StartContainerFn      func(ctx context.Context, containerID string) error
 	StopContainerFn       func(ctx context.Context, containerID string) error
@@ -24,55 +26,55 @@ type MockEngine struct {
 	ExtractArchiveFn      func(ctx context.Context, containerID, destDir string, tarStream io.Reader) error
 	SnapshotContainerFn   func(ctx context.Context, containerID, snapshotID string) (string, error)
 	DeleteSnapshotImageFn func(ctx context.Context, imageID string) error
-	MockJobs
+	Jobs
 
 	// ExtractedArchives records destDir arguments passed to ExtractArchive, in
 	// call order, for test assertions.
 	ExtractedArchives []string
 }
 
-func (m *MockEngine) CreateContainer(ctx context.Context, env *environment.Environment) (string, error) {
+func (m *Runtime) CreateContainer(ctx context.Context, env *environment.Environment) (string, error) {
 	if m.CreateContainerFn != nil {
 		return m.CreateContainerFn(ctx, env)
 	}
 	return "mock-container-id", nil
 }
 
-func (m *MockEngine) StartContainer(ctx context.Context, containerID string) error {
+func (m *Runtime) StartContainer(ctx context.Context, containerID string) error {
 	if m.StartContainerFn != nil {
 		return m.StartContainerFn(ctx, containerID)
 	}
 	return nil
 }
 
-func (m *MockEngine) StopContainer(ctx context.Context, containerID string) error {
+func (m *Runtime) StopContainer(ctx context.Context, containerID string) error {
 	if m.StopContainerFn != nil {
 		return m.StopContainerFn(ctx, containerID)
 	}
 	return nil
 }
 
-func (m *MockEngine) Exec(ctx context.Context, containerID string, req execution.Request) (execution.Process, error) {
+func (m *Runtime) Exec(ctx context.Context, containerID string, req execution.Request) (execution.Process, error) {
 	if m.ExecFn != nil {
 		return m.ExecFn(ctx, containerID, req)
 	}
-	return &MockProcess{}, nil
+	return &Process{}, nil
 }
 
-func (m *MockEngine) ExecInteractive(ctx context.Context, containerID string, req execution.Request) (execution.Terminal, error) {
+func (m *Runtime) ExecInteractive(ctx context.Context, containerID string, req execution.Request) (execution.Terminal, error) {
 	if m.ExecInteractiveFn != nil {
 		return m.ExecInteractiveFn(ctx, containerID, req)
 	}
 	return mockTerminal{}, nil
 }
 
-// MockProcess is a command that writes Stdout and then ends.
-type MockProcess struct {
+// Process is a command that writes Stdout and then ends.
+type Process struct {
 	Stdout io.ReadCloser // none if nil; closed by Close
 	ID     string
 }
 
-func (p *MockProcess) Output(handler func(stream string, data []byte) error) error {
+func (p *Process) Output(handler func(stream string, data []byte) error) error {
 	if p.Stdout == nil {
 		return nil
 	}
@@ -93,14 +95,14 @@ func (p *MockProcess) Output(handler func(stream string, data []byte) error) err
 	}
 }
 
-func (p *MockProcess) Close() error {
+func (p *Process) Close() error {
 	if p.Stdout == nil {
 		return nil
 	}
 	return p.Stdout.Close()
 }
 
-func (p *MockProcess) ExecID() string { return p.ID }
+func (p *Process) ExecID() string { return p.ID }
 
 // mockTerminal ends at once.
 type mockTerminal struct{}
@@ -111,35 +113,35 @@ func (mockTerminal) Resize(_ context.Context, _, _ uint) error { return nil }
 func (mockTerminal) Close() error                              { return nil }
 func (mockTerminal) ExecID() string                            { return "mock-exec-id" }
 
-func (m *MockEngine) ExecExitCode(ctx context.Context, execID string) (int, error) {
+func (m *Runtime) ExecExitCode(ctx context.Context, execID string) (int, error) {
 	if m.ExecExitCodeFn != nil {
 		return m.ExecExitCodeFn(ctx, execID)
 	}
 	return 0, nil
 }
 
-func (m *MockEngine) ListFiles(ctx context.Context, containerID string, path string) ([]file.Info, error) {
+func (m *Runtime) ListFiles(ctx context.Context, containerID string, path string) ([]file.Info, error) {
 	if m.ListFilesFn != nil {
 		return m.ListFilesFn(ctx, containerID, path)
 	}
 	return nil, nil
 }
 
-func (m *MockEngine) ReadFile(ctx context.Context, containerID, path string, _ int64) (io.ReadCloser, error) {
+func (m *Runtime) ReadFile(ctx context.Context, containerID, path string, _ int64) (io.ReadCloser, error) {
 	if m.ReadFileFn != nil {
 		return m.ReadFileFn(ctx, containerID, path)
 	}
 	return io.NopCloser(io.LimitReader(nil, 0)), nil
 }
 
-func (m *MockEngine) WriteFile(ctx context.Context, containerID string, path string, content io.Reader) error {
+func (m *Runtime) WriteFile(ctx context.Context, containerID string, path string, content io.Reader) error {
 	if m.WriteFileFn != nil {
 		return m.WriteFileFn(ctx, containerID, path, content)
 	}
 	return nil
 }
 
-func (m *MockEngine) ExtractArchive(ctx context.Context, containerID, destDir string, tarStream io.Reader) error {
+func (m *Runtime) ExtractArchive(ctx context.Context, containerID, destDir string, tarStream io.Reader) error {
 	m.ExtractedArchives = append(m.ExtractedArchives, destDir)
 	if m.ExtractArchiveFn != nil {
 		return m.ExtractArchiveFn(ctx, containerID, destDir, tarStream)
@@ -147,16 +149,60 @@ func (m *MockEngine) ExtractArchive(ctx context.Context, containerID, destDir st
 	return nil
 }
 
-func (m *MockEngine) SnapshotContainer(ctx context.Context, containerID, snapshotID string) (string, error) {
+func (m *Runtime) SnapshotContainer(ctx context.Context, containerID, snapshotID string) (string, error) {
 	if m.SnapshotContainerFn != nil {
 		return m.SnapshotContainerFn(ctx, containerID, snapshotID)
 	}
 	return "mock-snapshot-image-id", nil
 }
 
-func (m *MockEngine) DeleteSnapshotImage(ctx context.Context, imageID string) error {
+func (m *Runtime) DeleteSnapshotImage(ctx context.Context, imageID string) error {
 	if m.DeleteSnapshotImageFn != nil {
 		return m.DeleteSnapshotImageFn(ctx, imageID)
 	}
 	return nil
+}
+
+// Jobs is the background job part of Runtime.
+type Jobs struct {
+	CreateJobFn  func(ctx context.Context, containerID string, spec job.Spec) (string, error)
+	StartJobFn   func(ctx context.Context, execID string) error
+	InspectJobFn func(ctx context.Context, containerID, jobID, execID string) (job.Observation, error)
+	CancelJobFn  func(ctx context.Context, containerID, jobID string) error
+	ReadJobLogFn func(ctx context.Context, containerID, jobID, stream string, offset int64, limit int) (job.LogChunk, error)
+}
+
+func (m *Jobs) CreateJob(ctx context.Context, containerID string, spec job.Spec) (string, error) {
+	if m.CreateJobFn != nil {
+		return m.CreateJobFn(ctx, containerID, spec)
+	}
+	return "exec-" + spec.ID, nil
+}
+
+func (m *Jobs) StartJob(ctx context.Context, execID string) error {
+	if m.StartJobFn != nil {
+		return m.StartJobFn(ctx, execID)
+	}
+	return nil
+}
+
+func (m *Jobs) InspectJob(ctx context.Context, containerID, jobID, execID string) (job.Observation, error) {
+	if m.InspectJobFn != nil {
+		return m.InspectJobFn(ctx, containerID, jobID, execID)
+	}
+	return job.Observation{Result: job.Result{State: job.Running}}, nil
+}
+
+func (m *Jobs) CancelJob(ctx context.Context, containerID, jobID string) error {
+	if m.CancelJobFn != nil {
+		return m.CancelJobFn(ctx, containerID, jobID)
+	}
+	return nil
+}
+
+func (m *Jobs) ReadJobLog(ctx context.Context, containerID, jobID, stream string, offset int64, limit int) (job.LogChunk, error) {
+	if m.ReadJobLogFn != nil {
+		return m.ReadJobLogFn(ctx, containerID, jobID, stream, offset, limit)
+	}
+	return job.LogChunk{Offset: offset}, nil
 }

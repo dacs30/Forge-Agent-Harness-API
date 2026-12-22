@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/job"
+	"haas/internal/testkit"
 )
 
 func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
@@ -19,7 +19,7 @@ func TestReaperKeepsEnvironmentsWithUnfinishedJobs(t *testing.T) {
 		ctx := t.Context()
 		s := memory.New(10*time.Minute, 3*time.Hour)
 		stops := 0
-		e := &engine.MockEngine{StopContainerFn: func(context.Context, string) error { stops++; return nil }}
+		e := &testkit.Runtime{StopContainerFn: func(context.Context, string) error { stops++; return nil }}
 		seed := func() {
 			now := time.Now()
 			if err := s.Create(ctx, &environment.Environment{ID: "env", UserID: "user", ContainerID: "c", Status: environment.StatusRunning, LastUsedAt: now, ExpiresAt: now.Add(3 * time.Hour)}); err != nil {

@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/file"
+	"haas/internal/testkit"
 	"haas/pkg/apitypes"
 )
 
@@ -141,7 +141,7 @@ func TestInstallSkillToEnvironment(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("install: expected 204, got %d: %s", w.Code, w.Body.String())
 	}
-	mock := e.(*engine.MockEngine)
+	mock := e.(*testkit.Runtime)
 	if len(mock.ExtractedArchives) != 1 || mock.ExtractedArchives[0] != "/root/.claude/skills/adhoc" {
 		t.Fatalf("expected extract into skill dir, got %v", mock.ExtractedArchives)
 	}
@@ -149,7 +149,7 @@ func TestInstallSkillToEnvironment(t *testing.T) {
 
 func TestListInstalledSkills(t *testing.T) {
 	s, _, l, cfg, mgr := testDeps()
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ListFilesFn: func(_ context.Context, _, path string) ([]file.Info, error) {
 			return []file.Info{{Name: "pdf-tools", IsDir: true}}, nil
 		},

@@ -12,15 +12,15 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/adapters/storage/sqlstore"
 	"haas/internal/platform/config"
-	"haas/internal/store"
 )
 
 // openStore returns a Store backed by the database URL in cfg, or the in-memory
 // store when HAAS_DB_URL is not set.
-func openStore(cfg *config.Config, logger *slog.Logger) (store.Store, error) {
+func openStore(cfg *config.Config, logger *slog.Logger) (storage.Store, error) {
 	if cfg.DBURL == "" {
 		if cfg.DeploymentID == "" {
 			cfg.DeploymentID = uuid.NewString()

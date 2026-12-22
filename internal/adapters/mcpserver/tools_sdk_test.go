@@ -13,7 +13,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"haas/internal/adapters/mcpserver"
-	"haas/internal/engine"
+	"haas/internal/testkit"
 	"haas/pkg/apitypes"
 )
 
@@ -43,7 +43,7 @@ func mustCallTool(t *testing.T, s *mcpserver.Server, name string, args map[strin
 // packed archives pass the server's own validation and user scoping is enforced.
 func TestSkillTools_AgainstRESTServer(t *testing.T) {
 	extracted := map[string]map[string]string{} // install dir -> file -> content
-	e := &engine.MockEngine{ExtractArchiveFn: func(_ context.Context, _, dir string, r io.Reader) error {
+	e := &testkit.Runtime{ExtractArchiveFn: func(_ context.Context, _, dir string, r io.Reader) error {
 		files := map[string]string{}
 		for tr := tar.NewReader(r); ; {
 			hdr, err := tr.Next()

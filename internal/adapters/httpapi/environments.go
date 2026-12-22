@@ -7,19 +7,19 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"haas/internal/environment"
+	"haas/internal/lifecycle"
 	"haas/internal/platform/auth"
-	"haas/internal/service"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
 )
 
 type EnvironmentHandler struct {
-	service *service.EnvironmentService
-	envs    *environment.Service
+	lifecycle *lifecycle.Service
+	envs      *environment.Service
 }
 
-func NewEnvironmentHandler(svc *service.EnvironmentService, envs *environment.Service) *EnvironmentHandler {
-	return &EnvironmentHandler{service: svc, envs: envs}
+func NewEnvironmentHandler(svc *lifecycle.Service, envs *environment.Service) *EnvironmentHandler {
+	return &EnvironmentHandler{lifecycle: svc, envs: envs}
 }
 
 type CreateEnvironmentRequest struct {
@@ -50,7 +50,7 @@ func (h *EnvironmentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
 	tenantID := auth.TenantIDFromContext(r.Context())
 
-	env, err := h.service.CreateEnvironment(r.Context(), tenantID, userID, service.CreateEnvironmentInput{
+	env, err := h.lifecycle.Create(r.Context(), tenantID, userID, lifecycle.CreateRequest{
 		Image:         req.Image,
 		CPU:           req.CPU,
 		MemoryMB:      req.MemoryMB,
@@ -77,7 +77,7 @@ func (h *EnvironmentHandler) Destroy(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := auth.UserIDFromContext(r.Context())
 
-	if err := h.service.DestroyEnvironment(r.Context(), id, userID); err != nil {
+	if err := h.lifecycle.Destroy(r.Context(), id, userID); err != nil {
 		writeDestroyEnvironmentError(w, err)
 		return
 	}
@@ -126,17 +126,17 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, environment.ErrQuotaExceeded):
 		writeError(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, service.ErrImageRequired):
-		writeError(w, http.StatusBadRequest, service.ErrImageRequired.Error())
-	case errors.Is(err, service.ErrImageNotAllowed):
+	case errors.Is(err, lifecycle.ErrImageRequired):
+		writeError(w, http.StatusBadRequest, lifecycle.ErrImageRequired.Error())
+	case errors.Is(err, lifecycle.ErrImageNotAllowed):
 		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, service.ErrInvalidCPU):
-		writeError(w, http.StatusBadRequest, service.ErrInvalidCPU.Error())
-	case errors.Is(err, service.ErrInvalidMemory):
-		writeError(w, http.StatusBadRequest, service.ErrInvalidMemory.Error())
-	case errors.Is(err, service.ErrInvalidNetwork):
-		writeError(w, http.StatusBadRequest, service.ErrInvalidNetwork.Error())
-	case errors.Is(err, service.ErrUnknownSkills):
+	case errors.Is(err, lifecycle.ErrInvalidCPU):
+		writeError(w, http.StatusBadRequest, lifecycle.ErrInvalidCPU.Error())
+	case errors.Is(err, lifecycle.ErrInvalidMemory):
+		writeError(w, http.StatusBadRequest, lifecycle.ErrInvalidMemory.Error())
+	case errors.Is(err, lifecycle.ErrInvalidNetwork):
+		writeError(w, http.StatusBadRequest, lifecycle.ErrInvalidNetwork.Error())
+	case errors.Is(err, skill.ErrUnknown):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, skill.ErrList):
 		writeError(w, http.StatusInternalServerError, skill.ErrList.Error())
@@ -144,9 +144,9 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "snapshot not found")
 	case errors.Is(err, snapshot.ErrGet):
 		writeError(w, http.StatusInternalServerError, "failed to get snapshot")
-	case errors.Is(err, service.ErrCreateContainer):
+	case errors.Is(err, lifecycle.ErrCreateContainer):
 		writeError(w, http.StatusInternalServerError, "failed to create container")
-	case errors.Is(err, service.ErrStartContainer):
+	case errors.Is(err, lifecycle.ErrStartContainer):
 		writeError(w, http.StatusInternalServerError, "failed to start container")
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to create environment")
@@ -155,7 +155,7 @@ func writeCreateEnvironmentError(w http.ResponseWriter, err error) {
 
 func writeDestroyEnvironmentError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, service.ErrEnvironmentCreating):
+	case errors.Is(err, lifecycle.ErrCreating):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, environment.ErrNotFound):
 		writeError(w, http.StatusNotFound, "environment not found")

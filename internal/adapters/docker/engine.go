@@ -18,10 +18,10 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/google/uuid"
 
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/execution"
 	"haas/internal/file"
+	"haas/internal/lifecycle"
 	"haas/internal/platform/config"
 )
 
@@ -131,15 +131,15 @@ func ownsContainer(labels map[string]string, name, owner string) bool {
 	return strings.TrimSpace(owner) != "" && labels["haas.deployment.id"] == owner && labels["haas.managed"] == "true" && id != "" && name == "/haas-"+id
 }
 
-func (e *Engine) Containers(ctx context.Context) ([]engine.ContainerInfo, error) {
+func (e *Engine) Containers(ctx context.Context) ([]lifecycle.Container, error) {
 	list, err := e.client.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}
-	result := make([]engine.ContainerInfo, 0, len(list))
+	result := make([]lifecycle.Container, 0, len(list))
 	for _, c := range list {
 		owned := len(c.Names) > 0 && ownsContainer(c.Labels, c.Names[0], e.config.DeploymentID)
-		result = append(result, engine.ContainerInfo{ID: c.ID, EnvID: c.Labels["haas.environment.id"], State: c.State, Owned: owned})
+		result = append(result, lifecycle.Container{ID: c.ID, EnvID: c.Labels["haas.environment.id"], State: c.State, Owned: owned})
 	}
 	return result, nil
 }

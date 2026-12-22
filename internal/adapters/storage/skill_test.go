@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/skill"
-	"haas/internal/store"
 )
 
-func skillStores(t *testing.T) map[string]store.Store {
+func skillStores(t *testing.T) map[string]storage.Store {
 	t.Helper()
-	return map[string]store.Store{
+	return map[string]storage.Store{
 		"memory": memory.New(5*time.Minute, 30*time.Minute),
 		"sql":    newSQLStore(t),
 	}

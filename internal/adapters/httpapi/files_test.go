@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/environment"
+	"haas/internal/testkit"
 )
 
 func TestReadFile_NonRunningEnvironmentPrecedesMissingPath(t *testing.T) {
@@ -42,7 +42,7 @@ func TestReadFile_NonRunningEnvironmentPrecedesMissingPath(t *testing.T) {
 
 func TestWriteFile_InvalidPathPrecedesBodyRead(t *testing.T) {
 	s, _, l, cfg, mgr := testDeps()
-	router := app.NewHandler(s, &engine.MockEngine{}, l, cfg, mgr)
+	router := app.NewHandler(s, &testkit.Runtime{}, l, cfg, mgr)
 	userID, _ := mgr.UserID(testAPIKey)
 	seedAPIFileEnv(t, s, "env_test", userID)
 
@@ -57,7 +57,7 @@ func TestWriteFile_InvalidPathPrecedesBodyRead(t *testing.T) {
 
 func TestReadFile_UsesSanitizedPathForHeaders(t *testing.T) {
 	s, e, l, cfg, mgr := testDeps()
-	mock := e.(*engine.MockEngine)
+	mock := e.(*testkit.Runtime)
 	mock.ReadFileFn = func(_ context.Context, _ string, path string) (io.ReadCloser, error) {
 		if path != "/tmp/report.txt" {
 			t.Fatalf("engine path: want /tmp/report.txt, got %q", path)

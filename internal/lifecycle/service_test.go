@@ -1,4 +1,4 @@
-package service
+package lifecycle
 
 import (
 	"bytes"
@@ -8,15 +8,30 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/config"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
+
+func newService(s storage.Store, rt *testkit.Runtime, cfg *config.Config) *Service {
+	envs := environment.NewService(s, testkit.Logger())
+	return NewService(s,
+		snapshot.NewService(envs, s, rt, testkit.Logger()),
+		skill.NewService(envs, s, rt, testkit.Logger(), cfg.SkillsDir, 10<<20),
+		rt, testkit.Logger(), Settings{
+			DefaultCPU:           cfg.DefaultCPU,
+			DefaultMemoryMB:      cfg.DefaultMemoryMB,
+			DefaultDiskMB:        cfg.DefaultDiskMB,
+			DefaultNetworkPolicy: cfg.DefaultNetworkPolicy,
+			AllowedImages:        cfg.AllowedImages,
+			MaxLifetime:          cfg.MaxLifetime,
+			Quota:                cfg.TenantQuota,
+		})
+}
 
 func testConfig() *config.Config {
 	return &config.Config{
@@ -28,16 +43,16 @@ func testConfig() *config.Config {
 	}
 }
 
-func TestEnvironmentService_CreateEnvironment_RollsBackStoreOnCreateContainerFailure(t *testing.T) {
+func TestCreate_RollsBackStoreOnCreateContainerFailure(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
-	svc := NewEnvironmentService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		CreateContainerFn: func(context.Context, *environment.Environment) (string, error) {
 			return "", errors.New("boom")
 		},
-	}, testkit.Logger(), testConfig())
+	}, testConfig())
 
-	_, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine:latest"})
+	_, err := svc.Create(ctx, "tenant", "user", CreateRequest{Image: "alpine:latest"})
 	if !errors.Is(err, ErrCreateContainer) {
 		t.Fatalf("expected ErrCreateContainer, got %v", err)
 	}
@@ -51,24 +66,24 @@ func TestEnvironmentService_CreateEnvironment_RollsBackStoreOnCreateContainerFai
 	}
 }
 
-func TestEnvironmentService_FailedRemovalSchedulesRetry(t *testing.T) {
+func TestFailedRemovalSchedulesRetry(t *testing.T) {
 	for _, operation := range []string{"destroy", "startup rollback"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
 			mem := memory.New(time.Hour, time.Hour)
-			mock := &engine.MockEngine{
+			mock := &testkit.Runtime{
 				StopContainerFn: func(context.Context, string) error { return errors.New("docker unavailable") },
 			}
 			if operation == "startup rollback" {
 				mock.StartContainerFn = func(context.Context, string) error { return errors.New("start failed") }
 			}
-			svc := NewEnvironmentService(mem, mock, testkit.Logger(), testConfig())
-			env, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine"})
+			svc := newService(mem, mock, testConfig())
+			env, err := svc.Create(ctx, "tenant", "user", CreateRequest{Image: "alpine"})
 			if operation == "destroy" {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := svc.DestroyEnvironment(ctx, env.ID, "user"); !errors.Is(err, ErrDeleteEnvironment) {
+				if err := svc.Destroy(ctx, env.ID, "user"); !errors.Is(err, ErrDelete) {
 					t.Fatalf("expected delete failure, got %v", err)
 				}
 			} else if !errors.Is(err, ErrStartContainer) {
@@ -85,7 +100,7 @@ func TestEnvironmentService_FailedRemovalSchedulesRetry(t *testing.T) {
 	}
 }
 
-func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *testing.T) {
+func TestCreate_SnapshotRestoreSkipsAllowlist(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 	if err := mem.CreateSnapshot(ctx, &snapshot.Snapshot{
@@ -101,14 +116,14 @@ func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *t
 	cfg := testConfig()
 	cfg.AllowedImages = []string{"ubuntu:22.04"}
 	var capturedImage string
-	svc := NewEnvironmentService(mem, &engine.MockEngine{
+	svc := newService(mem, &testkit.Runtime{
 		CreateContainerFn: func(_ context.Context, env *environment.Environment) (string, error) {
 			capturedImage = env.Spec.Image
 			return "container-test123", nil
 		},
-	}, testkit.Logger(), cfg)
+	}, cfg)
 
-	env, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{SnapshotID: "snap_test123"})
+	env, err := svc.Create(ctx, "tenant", "user", CreateRequest{SnapshotID: "snap_test123"})
 	if err != nil {
 		t.Fatalf("create from snapshot: %v", err)
 	}
@@ -120,12 +135,12 @@ func TestEnvironmentService_CreateEnvironment_SnapshotRestoreSkipsAllowlist(t *t
 	}
 }
 
-func TestEnvironmentService_CreateEnvironment_RunningUpdateFailureIsBestEffort(t *testing.T) {
+func TestCreate_RunningUpdateFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
-	svc := NewEnvironmentService(&updateFailStore{Store: mem}, &engine.MockEngine{}, testkit.Logger(), testConfig())
+	svc := newService(&updateFailStore{Store: mem}, &testkit.Runtime{}, testConfig())
 
-	env, err := svc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine:latest"})
+	env, err := svc.Create(ctx, "tenant", "user", CreateRequest{Image: "alpine:latest"})
 	if err != nil {
 		t.Fatalf("create environment should succeed despite update failure: %v", err)
 	}
@@ -134,14 +149,14 @@ func TestEnvironmentService_CreateEnvironment_RunningUpdateFailureIsBestEffort(t
 	}
 }
 
-func TestEnvironmentService_CreateEnvironment_InjectsRegisteredSkills(t *testing.T) {
+func TestCreate_InjectsRegisteredSkills(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 
 	// Register two skills for the user via the skill service.
 	cfg := testConfig()
 	cfg.SkillsDir = "/root/.claude/skills"
-	mock := &engine.MockEngine{}
+	mock := &testkit.Runtime{}
 	skillSvc := skill.NewService(environment.NewService(mem, testkit.Logger()), mem, mock, testkit.Logger(), cfg.SkillsDir, 10<<20)
 	for _, name := range []string{"alpha", "beta"} {
 		archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
@@ -150,8 +165,8 @@ func TestEnvironmentService_CreateEnvironment_InjectsRegisteredSkills(t *testing
 		}
 	}
 
-	envSvc := NewEnvironmentService(mem, mock, testkit.Logger(), cfg)
-	if _, err := envSvc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine:latest"}); err != nil {
+	envSvc := newService(mem, mock, cfg)
+	if _, err := envSvc.Create(ctx, "tenant", "user", CreateRequest{Image: "alpine:latest"}); err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
 
@@ -165,13 +180,13 @@ func TestEnvironmentService_CreateEnvironment_InjectsRegisteredSkills(t *testing
 	}
 }
 
-func TestEnvironmentService_CreateEnvironment_SkillInjectionFailureIsBestEffort(t *testing.T) {
+func TestCreate_SkillInjectionFailureIsBestEffort(t *testing.T) {
 	ctx := context.Background()
 	mem := memory.New(10*time.Minute, 60*time.Minute)
 
 	cfg := testConfig()
 	cfg.SkillsDir = "/root/.claude/skills"
-	mock := &engine.MockEngine{
+	mock := &testkit.Runtime{
 		ExtractArchiveFn: func(context.Context, string, string, io.Reader) error {
 			return errors.New("extract boom")
 		},
@@ -182,8 +197,8 @@ func TestEnvironmentService_CreateEnvironment_SkillInjectionFailureIsBestEffort(
 		t.Fatalf("register: %v", err)
 	}
 
-	envSvc := NewEnvironmentService(mem, mock, testkit.Logger(), cfg)
-	env, err := envSvc.CreateEnvironment(ctx, "tenant", "user", CreateEnvironmentInput{Image: "alpine:latest"})
+	envSvc := newService(mem, mock, cfg)
+	env, err := envSvc.Create(ctx, "tenant", "user", CreateRequest{Image: "alpine:latest"})
 	if err != nil {
 		t.Fatalf("create should succeed despite skill injection failure: %v", err)
 	}
@@ -193,7 +208,7 @@ func TestEnvironmentService_CreateEnvironment_SkillInjectionFailureIsBestEffort(
 }
 
 type updateFailStore struct {
-	store.Store
+	storage.Store
 }
 
 func (s *updateFailStore) Update(context.Context, *environment.Environment) error {

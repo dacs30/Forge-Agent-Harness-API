@@ -6,10 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/platform/telemetry"
-	"haas/internal/store"
 )
 
 // JobActivity reports whether an environment has unfinished background jobs.
@@ -17,11 +15,12 @@ type JobActivity interface {
 	Active(ctx context.Context, env *environment.Environment) (bool, error)
 }
 
+// Reaper removes environments that are idle or past their maximum lifetime.
 type Reaper struct {
 	jobs        JobActivity
 	obs         *telemetry.Instruments
-	store       store.Store
-	engine      engine.Engine
+	envs        environment.Repository
+	runtime     Runtime
 	logger      *slog.Logger
 	idleTimeout time.Duration
 	maxLifetime time.Duration
@@ -30,10 +29,10 @@ type Reaper struct {
 	wg          sync.WaitGroup
 }
 
-func NewReaper(s store.Store, e engine.Engine, l *slog.Logger, idleTimeout, maxLifetime time.Duration) *Reaper {
+func NewReaper(envs environment.Repository, runtime Runtime, l *slog.Logger, idleTimeout, maxLifetime time.Duration) *Reaper {
 	return &Reaper{
-		store:       s,
-		engine:      e,
+		envs:        envs,
+		runtime:     runtime,
 		logger:      l,
 		idleTimeout: idleTimeout,
 		maxLifetime: maxLifetime,
@@ -86,7 +85,7 @@ func (r *Reaper) reap() {
 	ctx, span := telemetry.Start(ctx, "lifecycle.reap")
 	defer span.End()
 
-	expired, err := r.store.ListExpired(ctx)
+	expired, err := r.envs.ListExpired(ctx)
 	if err != nil {
 		r.logger.Error("failed to list expired environments", "error", err)
 		telemetry.CleanupFailure(ctx)
@@ -109,13 +108,13 @@ func (r *Reaper) reap() {
 }
 
 func (r *Reaper) reapOne(ctx context.Context, candidate *environment.Environment) bool {
-	release := r.store.ClaimExpiry(candidate)
+	release := r.envs.ClaimExpiry(candidate)
 	if release == nil {
 		return false
 	}
 	defer release()
 	// A command may have finished since ListExpired returned.
-	env, err := r.store.Get(ctx, candidate.ID, candidate.UserID)
+	env, err := r.envs.Get(ctx, candidate.ID, candidate.UserID)
 	if err != nil {
 		r.logger.Warn("cannot recheck expired environment", "error", err)
 		return false
@@ -132,17 +131,11 @@ func (r *Reaper) reapOne(ctx context.Context, candidate *environment.Environment
 		"expires_at", env.ExpiresAt,
 	)
 
-	if env.ContainerID != "" {
-		if err := (engine.Traced{Engine: r.engine}).StopContainer(ctx, env.ContainerID); err != nil {
-			telemetry.CleanupFailure(ctx)
-			r.logger.Warn("container removal failed; will retry next cycle", "error", err, "env_id", env.ID)
-			return false
-		}
-	}
-
-	if err := r.store.Delete(ctx, env.ID, ""); err != nil { // "" = admin bypass, cleans all tenants
+	// Unlike a user's request, a failure here leaves the record as it is: the
+	// next cycle finds it again.
+	if err := removeEnvironment(ctx, r.envs, r.runtime, env); err != nil {
 		telemetry.CleanupFailure(ctx)
-		r.logger.Error("failed to delete environment during reap", "error", err, "env_id", env.ID)
+		r.logger.Warn("failed to remove expired environment; will retry next cycle", "error", err, "env_id", env.ID)
 		return false
 	}
 	return true
@@ -157,12 +150,12 @@ func (r *Reaper) keepForJobs(ctx context.Context, env *environment.Environment) 
 		return true
 	}
 	if active {
-		if err := r.store.Touch(ctx, env.ID, env.UserID); err != nil {
+		if err := r.envs.Touch(ctx, env.ID, env.UserID); err != nil {
 			r.logger.Warn("failed to record job activity", "error", err, "env_id", env.ID)
 		}
 		return true
 	}
 	// Observing that a job finished counts as use and restarts the idle period.
-	latest, err := r.store.Get(ctx, env.ID, env.UserID)
+	latest, err := r.envs.Get(ctx, env.ID, env.UserID)
 	return err != nil || time.Since(latest.LastUsedAt) <= r.idleTimeout
 }

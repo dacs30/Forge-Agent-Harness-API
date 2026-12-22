@@ -1,4 +1,4 @@
-package service
+package lifecycle
 
 import (
 	"bytes"
@@ -11,18 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"haas/internal/adapters/storage"
 	"haas/internal/adapters/storage/memory"
-	"haas/internal/engine"
 	"haas/internal/environment"
 	"haas/internal/skill"
 	"haas/internal/snapshot"
-	"haas/internal/store"
 	"haas/internal/testkit"
 )
 
-func registerSkills(t *testing.T, s store.Store, userID string, names ...string) {
+func registerSkills(t *testing.T, s storage.Store, userID string, names ...string) {
 	t.Helper()
-	svc := skill.NewService(environment.NewService(s, testkit.Logger()), s, &engine.MockEngine{}, testkit.Logger(), "/skills", 10<<20)
+	svc := skill.NewService(environment.NewService(s, testkit.Logger()), s, &testkit.Runtime{}, testkit.Logger(), "/skills", 10<<20)
 	for _, name := range names {
 		archive := testkit.SkillArchive(t, map[string]string{"SKILL.md": "x"})
 		if _, err := svc.Register(t.Context(), "tenant", userID, name, bytes.NewReader(archive)); err != nil {
@@ -31,8 +30,8 @@ func registerSkills(t *testing.T, s store.Store, userID string, names ...string)
 	}
 }
 
-func TestCreateEnvironment_SkillSelection(t *testing.T) {
-	quotaStores(t, func(t *testing.T, s store.Store) {
+func TestCreate_SkillSelection(t *testing.T) {
+	quotaStores(t, func(t *testing.T, s storage.Store) {
 		registerSkills(t, s, "user", "alpha", "beta", "gamma")
 		registerSkills(t, s, "other", "private")
 		if err := s.CreateSnapshot(t.Context(), &snapshot.Snapshot{ID: "snap", UserID: "user", TenantID: "tenant", ImageID: "image", CreatedAt: time.Now()}); err != nil {
@@ -51,13 +50,13 @@ func TestCreateEnvironment_SkillSelection(t *testing.T) {
 			{"subset", []string{"gamma", "alpha"}, []string{"/skills/alpha", "/skills/gamma"}},
 			{"duplicates install once", []string{"beta", "beta"}, []string{"/skills/beta"}},
 		} {
-			for source, input := range map[string]CreateEnvironmentInput{
+			for source, input := range map[string]CreateRequest{
 				"image":    {Image: "alpine", Skills: tc.skills},
 				"snapshot": {SnapshotID: "snap", Skills: tc.skills},
 			} {
 				t.Run(tc.name+"/"+source, func(t *testing.T) {
-					mock := &engine.MockEngine{}
-					env, err := NewEnvironmentService(s, mock, testkit.Logger(), cfg).CreateEnvironment(t.Context(), "tenant", "user", input)
+					mock := &testkit.Runtime{}
+					env, err := newService(s, mock, cfg).Create(t.Context(), "tenant", "user", input)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -77,7 +76,7 @@ func TestCreateEnvironment_SkillSelection(t *testing.T) {
 // admitCountStore records quota reservations and can fail skill listing or
 // archive loading.
 type admitCountStore struct {
-	store.Store
+	storage.Store
 	admits     int
 	listErr    error
 	archiveErr error
@@ -102,8 +101,8 @@ func (s *admitCountStore) GetSkillArchive(ctx context.Context, id, userID string
 	return s.Store.GetSkillArchive(ctx, id, userID)
 }
 
-func TestCreateEnvironment_SkillSelectionRejectedBeforeProvisioning(t *testing.T) {
-	quotaStores(t, func(t *testing.T, base store.Store) {
+func TestCreate_SkillSelectionRejectedBeforeProvisioning(t *testing.T) {
+	quotaStores(t, func(t *testing.T, base storage.Store) {
 		registerSkills(t, base, "user", "alpha")
 		registerSkills(t, base, "other", "private")
 
@@ -115,20 +114,20 @@ func TestCreateEnvironment_SkillSelectionRejectedBeforeProvisioning(t *testing.T
 			wantErr error
 			wantMsg string
 		}{
-			{"unknown", "user", []string{"alpha", "missing", "missing"}, nil, ErrUnknownSkills, `unknown skills: ["missing"]`},
-			{"other user's", "user", []string{"private"}, nil, ErrUnknownSkills, `unknown skills: ["private"]`},
-			{"unscoped caller", "", []string{"private"}, nil, ErrUnknownSkills, `unknown skills: ["private"]`},
-			{"empty name", "user", []string{""}, nil, ErrUnknownSkills, `unknown skills: [""]`},
+			{"unknown", "user", []string{"alpha", "missing", "missing"}, nil, skill.ErrUnknown, `unknown skills: ["missing"]`},
+			{"other user's", "user", []string{"private"}, nil, skill.ErrUnknown, `unknown skills: ["private"]`},
+			{"unscoped caller", "", []string{"private"}, nil, skill.ErrUnknown, `unknown skills: ["private"]`},
+			{"empty name", "user", []string{""}, nil, skill.ErrUnknown, `unknown skills: [""]`},
 			{"store failure", "user", []string{"alpha"}, errors.New("db down"), skill.ErrList, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				s := &admitCountStore{Store: base, listErr: tc.listErr}
-				mock := &engine.MockEngine{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) {
+				mock := &testkit.Runtime{CreateContainerFn: func(context.Context, *environment.Environment) (string, error) {
 					t.Error("container created")
 					return "", nil
 				}}
-				_, err := NewEnvironmentService(s, mock, testkit.Logger(), testConfig()).CreateEnvironment(t.Context(), "tenant", tc.userID,
-					CreateEnvironmentInput{Image: "alpine", Skills: tc.skills})
+				_, err := newService(s, mock, testConfig()).Create(t.Context(), "tenant", tc.userID,
+					CreateRequest{Image: "alpine", Skills: tc.skills})
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("got %v, want %v", err, tc.wantErr)
 				}
@@ -143,7 +142,7 @@ func TestCreateEnvironment_SkillSelectionRejectedBeforeProvisioning(t *testing.T
 	})
 }
 
-func TestCreateEnvironment_ReportsSkillFailures(t *testing.T) {
+func TestCreate_ReportsSkillFailures(t *testing.T) {
 	secret := errors.New("secret internal detail")
 	for _, tc := range []struct {
 		name                string
@@ -164,18 +163,18 @@ func TestCreateEnvironment_ReportsSkillFailures(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				mem := memory.New(time.Hour, time.Hour)
 				registerSkills(t, mem, "user", "alpha", "beta")
-				var s store.Store = &admitCountStore{Store: mem, listErr: tc.listErr, archiveErr: tc.archiveErr}
+				var s storage.Store = &admitCountStore{Store: mem, listErr: tc.listErr, archiveErr: tc.archiveErr}
 				if updateFails {
 					s = &updateFailStore{Store: s}
 				}
-				mock := &engine.MockEngine{ExtractArchiveFn: func(_ context.Context, _, dir string, _ io.Reader) error {
+				mock := &testkit.Runtime{ExtractArchiveFn: func(_ context.Context, _, dir string, _ io.Reader) error {
 					if path.Base(dir) == "beta" {
 						return secret
 					}
 					return nil
 				}}
-				env, err := NewEnvironmentService(s, mock, testkit.Logger(), testConfig()).CreateEnvironment(t.Context(), "tenant", "user",
-					CreateEnvironmentInput{Image: "alpine", Skills: tc.skills})
+				env, err := newService(s, mock, testConfig()).Create(t.Context(), "tenant", "user",
+					CreateRequest{Image: "alpine", Skills: tc.skills})
 				if err != nil {
 					t.Fatal(err)
 				}

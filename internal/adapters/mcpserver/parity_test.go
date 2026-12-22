@@ -20,9 +20,9 @@ import (
 	"haas/internal/adapters/mcpserver"
 	"haas/internal/adapters/storage/memory"
 	"haas/internal/app"
-	"haas/internal/engine"
 	"haas/internal/platform/auth"
 	"haas/internal/platform/config"
+	"haas/internal/testkit"
 	"haas/pkg/apitypes"
 	"haas/pkg/sdk"
 )
@@ -89,7 +89,7 @@ var sampleArgs = map[string]any{
 const parityKey = "parity-key"
 
 // newRESTRouter returns the real REST router over an in-memory store and mock engine.
-func newRESTRouter(t *testing.T, e engine.Engine) chi.Router {
+func newRESTRouter(t *testing.T, e app.Runtime) chi.Router {
 	t.Helper()
 	cfg := config.Load()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -141,7 +141,7 @@ func assertSameNames(t *testing.T, what string, got, want []string) {
 
 func TestParity_RoutesMatchInventory(t *testing.T) {
 	var got, want []string
-	err := chi.Walk(newRESTRouter(t, &engine.MockEngine{}), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+	err := chi.Walk(newRESTRouter(t, &testkit.Runtime{}), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		got = append(got, method+" "+strings.TrimSuffix(route, "/"))
 		return nil
 	})
@@ -223,7 +223,7 @@ func TestParity_DocMatchesInventory(t *testing.T) {
 // TestParity_ToolsReachTheirRoute calls every tool and checks that its first request
 // matches the REST route it is listed under, with the right end-user scope.
 func TestParity_ToolsReachTheirRoute(t *testing.T) {
-	router := newRESTRouter(t, &engine.MockEngine{})
+	router := newRESTRouter(t, &testkit.Runtime{})
 	var gotRoute, gotUser string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if gotRoute == "" {
